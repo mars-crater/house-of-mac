@@ -5,6 +5,23 @@
 #include <execinfo.h>
 #include <sys/stat.h>
 
+int house_cloth_cancelled(uint64_t token, uint64_t sp) {
+    uint64_t source = rd64(token);
+    if (!source || __atomic_load_n((int32_t *)PTR(source + 0x20), __ATOMIC_ACQUIRE) < 2)
+        return 0;
+    uint64_t process = rd64(sp + 0x30);
+    if (!process) {
+        rt_log("[cloth] invalid null process during async cancellation\n");
+        abort();
+    }
+    // Same fenced write as ResultCode.SetCancel, before the original
+    // RuntimeBuildAsync cleanup. Its catch does not use the exception object.
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    wr32(process + 0x58, 3);
+    rt_log("[cloth] canceled async build\n");
+    return 1;
+}
+
 void house_scene_loaded(CPU *c) {
     if (!getenv("HOUSEPARTY_TRACE_SCENES")) return;
     CPU saved = *c;

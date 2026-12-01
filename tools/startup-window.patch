@@ -28,10 +28,10 @@
      if (toplevel(w)) rt_log("[user32] SetWindowPos(0x%llx, after %lld, %d,%d %dx%d, flags 0x%x)\n", (unsigned long long)h, (long long)after, x, y, cx, cy, fl);
      int l, t, r, b; insets(w, &l, &t, &r, &b);
      if (fl & 0x20) { insets(w, &l, &t, &r, &b); if (w->ns) cocoa_window_set_style(w->ns, titled(w->style), !!(w->style & WS_THICKFRAME), !!(w->style & WS_MINIMIZEBOX)); }   // FRAMECHANGED
-@@ -1133,2 +1147,32 @@
+@@ -1133,2 +1147,37 @@
          if (!strncmp(what, "shot=", 5)) { rt_request_screenshot(what + 5); rt_log("[input] screenshot %s\n", what + 5); continue; }
 +        if (!strncmp(what, "wait-file=", 10)) {
-+            unsigned retries = 1200;
++            unsigned retries = 3600; // A saved game can take over two minutes to reach GameMain.
 +            while (access(what+10, F_OK) && retries--)
 +                usleep(100000);
 +            if (!access(what+10, F_OK)) continue;
@@ -39,6 +39,11 @@
 +            break;
 +        }
 +        int px, py;
++        if (!strcmp(what, "native-fullscreen")) {
++            extern void house_test_toggle_fullscreen(void);
++            house_test_toggle_fullscreen();
++            continue;
++        }
 +        int positioned = sscanf(what, "click=%dx%d", &px, &py) == 2;
 +        if ((!strcmp(what, "click") || positioned) && rt_last_surface_hwnd) {
 +            uint64_t hwnd = rt_last_surface_hwnd;

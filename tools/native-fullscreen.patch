@@ -1,0 +1,279 @@
+--- cocoa.m
++++ cocoa.m
+@@ -2,6 +2,7 @@
+ // (the Vulkan surface), and AppKit events translated into Win32 messages for window.c.
+ #import <AppKit/AppKit.h>
+ #import <QuartzCore/CAMetalLayer.h>
++#import <QuartzCore/CATextLayer.h>
+ #include <time.h>
+ #include <stdatomic.h>
+ #include <pthread.h>
+@@ -90,6 +91,12 @@
+     NSMenuItem *item = [NSMenuItem new];
+     [app addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
+     item.submenu = app; [bar addItem:item];
++    NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
++    NSMenuItem *toggle = [view addItemWithTitle:@"Enter Full Screen"
++        action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
++    toggle.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
++    NSMenuItem *viewItem = [bar addItemWithTitle:@"View" action:nil keyEquivalent:@""];
++    viewItem.submenu = view;
+     NSApp.mainMenu = bar;
+     [NSApp finishLaunching];
+     { extern void gamepad_start(void); gamepad_start(); }   // controllers are known before the game first asks
+@@ -104,7 +111,7 @@
+ @implementation RTView
+ - (BOOL)wantsUpdateLayer { return YES; }
+ - (CALayer *)makeBackingLayer { CAMetalLayer *l = [CAMetalLayer layer]; l.contentsScale = px_per_pt(); return l; }   // drawable = guest pixels
+-- (void)viewDidChangeBackingProperties { self.layer.contentsScale = px_per_pt(); }
++- (void)viewDidChangeBackingProperties { self.layer.contentsScale = self.pxPerPt > 0 ? self.pxPerPt : px_per_pt(); }
+ - (BOOL)isFlipped { return YES; }
+ // The guest's cursor (SetCursor) as this view's cursor rect: AppKit re-applies a view's cursor whenever the mouse
+ // enters or moves in it, and would otherwise put the arrow back over our [NSCursor set].
+@@ -141,7 +148,10 @@
+     else if (e.buttonNumber <= 4) [self button:e msg:WM_XBUTTONUP vk:(int)(VK_XBUTTON1 + e.buttonNumber - 3) down:0 xbutton:(int)(e.buttonNumber - 2)];
+ }
+ - (void)moved:(NSEvent *)e {
+-    int dx = (int)lround(e.deltaX * g_scale), dy = (int)lround(e.deltaY * g_scale);
++    double scale = self.pxPerPt > 0 ? self.pxPerPt : px_per_pt();
++    int dx = (int)lround(e.deltaX * scale), dy = (int)lround(e.deltaY * scale);
++    extern void house_raw_mouse_move(uint64_t, int, int);
++    house_raw_mouse_move(self.hwnd, dx, dy);
+     atomic_fetch_add(&g_dx, dx); atomic_fetch_add(&g_dy, dy);
+     di_mouse_move(dx, dy);
+     if (g_cur) [g_cur set];   // AppKit may have put the arrow back (window edges, other apps)
+@@ -190,10 +200,50 @@
+ @property uint64_t hwnd;
+ @property(strong) RTView *view;   // the game's client area (inside a black container view)
+ @property BOOL fullscreen;          // borderless and covering the screen: the guest rect below is reported as-is
++@property BOOL nativeFullscreen;    // AppKit owns the window frame through the exit animation
++@property(strong) CATextLayer *fpsLabel;
++@property CGSize renderPixels;
++@property CGSize presentedPixels;
+ @property int fsx, fsy, fsw, fsh;
+ @end
+ static NSRect client_screen_rect(RTWindow *w) { return [w convertRectToScreen:[w.view convertRect:w.view.bounds toView:nil]]; }
++// Cursor polling/warping can run on guest threads. Publish the exact inverse
++// of the view transform without asking those threads to wait for AppKit.
++static pthread_mutex_t cursorTransformLock = PTHREAD_MUTEX_INITIALIZER;
++static struct CursorTransform { uint64_t hwnd; double left, top, scale; int x, y; } cursorTransform;
++static struct CursorTransform cursor_transform(void) {
++    pthread_mutex_lock(&cursorTransformLock);
++    struct CursorTransform result = cursorTransform;
++    pthread_mutex_unlock(&cursorTransformLock);
++    return result;
++}
++static void fit_render_view(RTWindow *w) {
++    CGSize pixels = w.renderPixels, box = w.contentView.bounds.size;
++    if (!pixels.width || box.width <= 0 || box.height <= 0) return;
++    if (w.presentedPixels.width) pixels = w.presentedPixels;
++    double k = fmin(box.width / pixels.width, box.height / pixels.height);
++    CGSize size = CGSizeMake(pixels.width * k, pixels.height * k);
++    w.view.autoresizingMask = NSViewNotSizable;
++    w.view.frame = NSMakeRect((box.width-size.width)/2, (box.height-size.height)/2, size.width, size.height);
++    w.view.pxPerPt = 1/k;
++    CAMetalLayer *metal = (CAMetalLayer *)w.view.layer;
++    metal.contentsScale = 1/k;
++    metal.drawableSize = pixels;
++    NSRect rect = client_screen_rect(w);
++    int x,y,cw,ch;
++    mac_to_px(rect,&x,&y,&cw,&ch);
++    if (w.fullscreen) { x = w.fsx; y = w.fsy; }
++    pthread_mutex_lock(&cursorTransformLock);
++    cursorTransform = (struct CursorTransform){w.hwnd, NSMinX(rect), primary_h()-NSMaxY(rect), k, x, y};
++    pthread_mutex_unlock(&cursorTransformLock);
++}
+ static void guest_client(RTWindow *w, int *x, int *y, int *cw, int *ch) {
++    if (w.renderPixels.width) {
++        mac_to_px(client_screen_rect(w), x, y, cw, ch);
++        if (w.fullscreen) { *x = w.fsx; *y = w.fsy; }
++        *cw = w.renderPixels.width; *ch = w.renderPixels.height;
++        return;
++    }
+     if (w.fullscreen) { *x = w.fsx; *y = w.fsy; *cw = w.fsw; *ch = w.fsh; return; }
+     mac_to_px(client_screen_rect(w), x, y, cw, ch);
+ }
+@@ -202,11 +252,15 @@
+ @implementation RTWindow
+ - (BOOL)canBecomeKeyWindow { return YES; }
+ - (BOOL)canBecomeMainWindow { return YES; }
++- (void)windowWillEnterFullScreen:(NSNotification *)n { self.nativeFullscreen = YES; }
++- (void)windowDidEnterFullScreen:(NSNotification *)n { fit_render_view(self); }
++- (void)windowDidFailToEnterFullScreen:(NSWindow *)window { self.nativeFullscreen = NO; }
++- (void)windowDidExitFullScreen:(NSNotification *)n { self.nativeFullscreen = NO; fit_render_view(self); update_presentation(self); }
+ - (uint64_t)clientSize { int x, y, w, h; guest_client(self, &x, &y, &w, &h); return (uint64_t)(uint16_t)w | (uint64_t)(uint16_t)h << 16; }
+ - (uint64_t)clientOrigin { int x, y, w, h; guest_client(self, &x, &y, &w, &h); return (uint64_t)(uint16_t)x | (uint64_t)(uint16_t)y << 16; }
+ - (BOOL)windowShouldClose:(NSWindow *)w { win_from_cocoa(self.hwnd, WM_CLOSE, 0, 0); return NO; }
+-- (void)windowDidResize:(NSNotification *)n { win_from_cocoa(self.hwnd, WM_SIZE, self.zoomed ? 2 : 0, [self clientSize]); }
+-- (void)windowDidMove:(NSNotification *)n { win_from_cocoa(self.hwnd, WM_MOVE, 0, [self clientOrigin]); }
++- (void)windowDidResize:(NSNotification *)n { fit_render_view(self); win_from_cocoa(self.hwnd, WM_SIZE, self.zoomed ? 2 : 0, [self clientSize]); }
++- (void)windowDidMove:(NSNotification *)n { fit_render_view(self); win_from_cocoa(self.hwnd, WM_MOVE, 0, [self clientOrigin]); }
+ - (void)windowDidMiniaturize:(NSNotification *)n { win_from_cocoa(self.hwnd, WM_SIZE, 1, 0); }
+ - (void)windowDidDeminiaturize:(NSNotification *)n { win_from_cocoa(self.hwnd, WM_SIZE, 0, [self clientSize]); }
+ - (void)windowDidBecomeKey:(NSNotification *)n { update_presentation(self); win_from_cocoa(self.hwnd, WM_ACTIVATE, 1, 0); win_from_cocoa(self.hwnd, WM_SETFOCUS, 0, 0); }
+@@ -217,8 +271,7 @@
+ // Menu bar and Dock hidden while a fullscreen window is shown. macOS only applies presentation options to the
+ // active app, so this is re-applied on activation and whenever the window becomes key.
+ static void update_presentation(RTWindow *w) {
+-    (void)w;
+-    if (!NSApp.active) return;
++    if (!NSApp.active || w.nativeFullscreen) return;
+     // global, not per window: a hidden or windowed second window (the game's console) must not undo it
+     BOOL full = NO;
+     for (NSWindow *nw in NSApp.windows)
+@@ -242,7 +295,7 @@
+         NSWindowStyleMask sm = style_mask(titled, resizable, minimizable);
+         RTWindow *w = [[RTWindow alloc] initWithContentRect:px_to_mac(x, y, cw, ch) styleMask:sm backing:NSBackingStoreBuffered defer:NO];
+         w.hwnd = hwnd; w.delegate = w; w.releasedWhenClosed = NO; w.acceptsMouseMovedEvents = YES; w.title = t;
+-        w.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
++        w.collectionBehavior = titled ? NSWindowCollectionBehaviorFullScreenPrimary : NSWindowCollectionBehaviorFullScreenNone;
+         NSRect cr = px_to_mac(x, y, cw, ch);
+         NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, cr.size.width, cr.size.height)];
+         box.wantsLayer = YES; box.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+@@ -256,7 +309,11 @@
+     });
+     return res;
+ }
+-void cocoa_window_free(void *p) { on_main(^{ RTWindow *w = (__bridge_transfer RTWindow *)p; w.delegate = nil; [w orderOut:nil]; [w close]; update_presentation(w); }); }
++void cocoa_window_free(void *p) { on_main(^{ RTWindow *w = (__bridge_transfer RTWindow *)p; w.delegate = nil; [w orderOut:nil]; [w close]; update_presentation(w);
++    pthread_mutex_lock(&cursorTransformLock);
++    if (cursorTransform.hwnd == w.hwnd) cursorTransform = (struct CursorTransform){0};
++    pthread_mutex_unlock(&cursorTransformLock);
++}); }
+ void cocoa_window_show(void *p, int show, int activate) {
+     on_main(^{
+         RTWindow *w = (__bridge RTWindow *)p;
+@@ -276,8 +333,10 @@
+ void cocoa_window_set_style(void *p, int titled, int resizable, int minimizable) {
+     on_main(^{
+         RTWindow *w = (__bridge RTWindow *)p;
++        if (w.nativeFullscreen) return;
+         NSRect content = [w contentRectForFrameRect:w.frame];
+         w.styleMask = style_mask(titled, resizable, minimizable);
++        w.collectionBehavior = titled ? NSWindowCollectionBehaviorFullScreenPrimary : NSWindowCollectionBehaviorFullScreenNone;
+         [w setFrame:[w frameRectForContentRect:content] display:YES];
+         [w makeFirstResponder:w.view];
+         update_presentation(w);
+@@ -287,6 +346,7 @@
+ // or as tall as the (possibly emulated) screen is a fullscreen window: it covers the real screen and the
+ // game view is letterboxed inside at the window's own aspect ratio, rendering at the window's own size.
+ static void layout(RTWindow *w, int x, int y, int cw, int ch) {
++    if (w.nativeFullscreen) return;
+     NSArray *scr = [NSScreen screens];
+     int sw = g_vw ? g_vw : (int)lround(primary_w() * g_scale), sh = g_vh ? g_vh : (int)lround(primary_h() * g_scale);
+     BOOL fs = !(w.styleMask & NSWindowStyleMaskTitled) && x <= 0 && y <= 0 && (x + cw >= sw || y + ch >= sh) && cw > 0 && ch > 0 && scr.count;
+@@ -309,6 +369,7 @@
+         w.view.layer.contentsScale = px_per_pt();
+     }
+     update_presentation(w);
++    fit_render_view(w);
+     NSRect f = w.frame, v = w.view.frame;
+     rt_log("[cocoa] layout hwnd %llx guest %d,%d %dx%d (screen %dx%d%s) -> %s, window %.0f,%.0f %.0fx%.0f pt, view %.0f,%.0f %.0fx%.0f, scale %.3f, presentation %lx, active %d\n",
+            (unsigned long long)w.hwnd, x, y, cw, ch, sw, sh, g_vw ? " emulated" : "", fs ? "FULLSCREEN" : "windowed",
+@@ -331,7 +392,18 @@
+ void cocoa_window_activate(void *p) { on_main(^{ [NSApp activateIgnoringOtherApps:YES]; [(__bridge RTWindow *)p makeKeyAndOrderFront:nil]; }); }
+ void *cocoa_window_layer(void *p) {
+     __block void *l = NULL;
+-    on_main(^{ l = (__bridge void *)((__bridge RTWindow *)p).view.layer; });
++    on_main(^{
++        RTWindow *w = (__bridge RTWindow *)p;
++        if (!w.renderPixels.width) {
++            int width = atoi(getenv("HOUSEPARTY_RENDER_WIDTH") ?: "0");
++            int height = atoi(getenv("HOUSEPARTY_RENDER_HEIGHT") ?: "0");
++            if (width > 0 && height > 0 && width <= 16384 && height <= 16384) {
++                w.renderPixels = CGSizeMake(width,height);
++                fit_render_view(w);
++            }
++        }
++        l = (__bridge void *)w.view.layer;
++    });
+     return l;
+ }
+ void cocoa_frame_insets(int titled, int resizable, int *l, int *t, int *r, int *b) {
+@@ -345,7 +417,49 @@
+     *t = (int)lround((NSMaxY(f) - NSMaxY(c)) * s);
+ }
+ 
++// Use a sibling of the Metal view so swaps cannot erase the label and the
++// guest retains all mouse input. AppKit dimensions here are logical points.
++void house_show_fps(uint64_t hwnd, unsigned fps) {
++    dispatch_async(dispatch_get_main_queue(), ^{
++        for (RTWindow *w in NSApp.windows) {
++            if (![w isKindOfClass:RTWindow.class] || w.hwnd != hwnd) continue;
++            if (!w.fpsLabel) {
++                CATextLayer *label = [CATextLayer layer];
++                CALayer *box = w.contentView.layer;
++                label.frame = CGRectMake(5, CGRectGetHeight(box.bounds) - 19, 51, 14);
++                label.autoresizingMask = kCALayerMinYMargin | kCALayerMaxXMargin;
++                label.contentsScale = w.backingScaleFactor;
++                label.fontSize = 10;
++                label.alignmentMode = kCAAlignmentCenter;
++                label.backgroundColor = [NSColor colorWithWhite:0 alpha:0.65].CGColor;
++                label.foregroundColor = NSColor.whiteColor.CGColor;
++                label.zPosition = 1;
++                [box addSublayer:label];
++                w.fpsLabel = label;
++            }
++            CGSize pixels = ((CAMetalLayer *)w.view.layer).drawableSize;
++            w.fpsLabel.bounds = CGRectMake(0,0,110,14);
++            w.fpsLabel.frame = CGRectMake(5, CGRectGetHeight(w.contentView.bounds)-19,110,14);
++            w.fpsLabel.string = [NSString stringWithFormat:@"%u FPS  %.0f×%.0f", fps, pixels.width, pixels.height];
++            break;
++        }
++    });
++}
++
+ // ---------------- events ----------------
++void house_presented_size(void *layer, unsigned width, unsigned height) {
++    on_main(^{
++        for (RTWindow *w in NSApp.windows) {
++            if (![w isKindOfClass:RTWindow.class] || (__bridge void *)w.view.layer != layer) continue;
++            w.presentedPixels = CGSizeMake(width,height);
++            fit_render_view(w);
++            break;
++        }
++    });
++}
++void house_test_toggle_fullscreen(void) {
++    on_main(^{ [NSApp.keyWindow toggleFullScreen:nil]; });
++}
+ void cocoa_pump(int wait_ms) {
+     if (![NSThread isMainThread]) return;
+     if (!g_active) {   // no app yet: still run the main queue (window creation from another thread waits on it)
+@@ -367,13 +481,22 @@
+ void cocoa_cursor_pos(int *x, int *y) {
+     pthread_once(&scale_once, scale_init);
+     NSPoint p = [NSEvent mouseLocation];
++    struct CursorTransform t = cursor_transform();
++    if (t.scale > 0) {
++        *x = t.x + lround((p.x-t.left)/t.scale);
++        *y = t.y + lround((primary_h()-p.y-t.top)/t.scale);
++        return;
++    }
+     double k, ox, oy; xform(&k, &ox, &oy);
+     *x = (int)lround((p.x - ox) / k); *y = (int)lround((primary_h() - p.y - oy) / k);
+ }
+ void cocoa_set_cursor_pos(int x, int y) {
+     pthread_once(&scale_once, scale_init);
+     double k, ox, oy; xform(&k, &ox, &oy);
+-    CGWarpMouseCursorPosition(CGPointMake(ox + x * k, oy + y * k));
++    struct CursorTransform t = cursor_transform();
++    CGPoint pt = t.scale > 0 ? CGPointMake(t.left+(x-t.x)*t.scale, t.top+(y-t.y)*t.scale)
++                             : CGPointMake(ox + x * k, oy + y * k);
++    CGWarpMouseCursorPosition(pt);
+     CGAssociateMouseAndMouseCursorPosition(true);   // no input freeze after the warp
+ }
+ void cocoa_cursor_visible(int v) { on_main(^{ if (v) [NSCursor unhide]; else [NSCursor hide]; }); }
+@@ -425,7 +548,11 @@
+         app_init();
+         g_vw = w; g_vh = h;
+         for (NSWindow *nw in NSApp.windows)
+-            if ([nw isKindOfClass:[RTWindow class]]) ((RTWindow *)nw).view.layer.contentsScale = px_per_pt();
++            if ([nw isKindOfClass:[RTWindow class]]) {
++                RTWindow *w = (RTWindow *)nw;
++                if (w.renderPixels.width) fit_render_view(w);
++                else w.view.layer.contentsScale = px_per_pt();
++            }
+     });
+ }
+ 

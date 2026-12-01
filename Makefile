@@ -15,6 +15,12 @@ APP_FLAGS += --resource $(DXVK_DIR)/dxgi.dll --resource $(DXVK_DIR)/d3d11.dll \
 $(BUILD)/fw/boot.o: CFLAGS += -Dmain=framework_main
 $(BUILD)/fw/boot.o: Makefile
 
+$(BUILD)/fw/cocoa.o: $(FW)/runtime/cocoa.m $(FW_HDR) tools/native-fullscreen.patch
+	@mkdir -p $(@D)
+	cp $< $(@D)/cocoa.m
+	patch -s $(@D)/cocoa.m < tools/native-fullscreen.patch
+	$(CC) $(CFLAGS) -fobjc-arc -c $(@D)/cocoa.m -o $@
+
 $(BUILD)/fw/vulkan.o: $(FW)/runtime/vulkan.c $(FW_HDR) tools/vulkan-instance-lifetime.patch
 	@mkdir -p $(@D)
 	cp $< $(@D)/vulkan.c

@@ -41,8 +41,13 @@ int main(int argc, char **argv) {
     int n = argc + 2;
     if (argc == 1) {
         args[n++] = "-screen-fullscreen"; args[n++] = "0";
-        args[n++] = "-screen-width"; args[n++] = "800";
-        args[n++] = "-screen-height"; args[n++] = "450";
+        args[n++] = "-screen-width"; args[n++] = "1920";
+        args[n++] = "-screen-height"; args[n++] = "1080";
+    }
+    // Keep an explicitly selected pixel size independent of the host window.
+    for (int i = 3; i + 1 < n; ++i) {
+        if (!strcmp(args[i], "-screen-width")) setenv("HOUSEPARTY_RENDER_WIDTH", args[i+1], 1);
+        if (!strcmp(args[i], "-screen-height")) setenv("HOUSEPARTY_RENDER_HEIGHT", args[i+1], 1);
     }
     int result = framework_main(n, args);
     free(args);

@@ -29,3 +29,23 @@
 1658f11b7 rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
 1658f11fe rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
 1658f1253 rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
+# RuntimeBuildAsync.MoveNext: each of the eight ThrowIfCancellationRequested
+# calls is in FH4 state 3, handled by 0x166fc3360. Its cancellation arm
+# calls ResultCode.SetCancel, then joins cleanup at 0x1658fd926 with EDI=0.
+# Evaluate the token once so cancellation racing the check stays well-defined.
+1658fc0f7 extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_c0fc;
+1658fc0fc checked_c0fc:;
+1658fc901 extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_c906;
+1658fc906 checked_c906:;
+1658fcb1a extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_cb1f;
+1658fcb1f checked_cb1f:;
+1658fcd0b extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_cd10;
+1658fcd10 checked_cd10:;
+1658fcdbc extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_cdc1;
+1658fcdc1 checked_cdc1:;
+1658fcebc extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_cec1;
+1658fcec1 checked_cec1:;
+1658fd228 extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_d22d;
+1658fd22d checked_d22d:;
+1658fd6a6 extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_d6ab;
+1658fd6ab checked_d6ab:;

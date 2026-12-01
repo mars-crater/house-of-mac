@@ -41,16 +41,17 @@ void raw_key(uint64_t hwnd, uint32_t msg, uint64_t vk, uint64_t lp) {
     publish(hwnd, p);
 }
 
+void house_raw_mouse_move(uint64_t hwnd, int dx, int dy) {
+    Packet p = { .bytes = 48 };
+    p.mouse.dx = dx;
+    p.mouse.dy = dy;
+    publish(hwnd, p);
+}
+
 void win_from_cocoa(uint64_t hwnd, uint32_t msg, uint64_t wp, uint64_t lp) {
     framework_win_from_cocoa(hwnd, msg, wp, lp);
     Packet p = { .bytes = 48 };
-    static int x, y, have_position;
     switch (msg) {
-        case 0x200: {
-            int nx = (int16_t)lp, ny = (int16_t)(lp >> 16);
-            if (have_position) { p.mouse.dx = nx - x; p.mouse.dy = ny - y; }
-            x = nx; y = ny; have_position = 1; break;
-        }
         case 0x201: case 0x203: p.mouse.buttons = 1; break;
         case 0x202: p.mouse.buttons = 2; break;
         case 0x204: case 0x206: p.mouse.buttons = 4; break;

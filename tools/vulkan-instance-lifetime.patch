@@ -74,3 +74,42 @@
      free(av); free(ly);
      RET((uint32_t)r);
  }
+@@ -767,7 +804,12 @@
+     if (asked != sci.presentMode) rt_log("[vulkan] present mode %d requested -> using %d%s\n", asked, sci.presentMode,
+                                          g_adaptive ? " paced to the display refresh (adaptive vsync)" : "");
+     { extern void cocoa_log_layer(void *); extern void *rt_window_metal_layer(uint64_t); extern uint64_t rt_last_surface_hwnd;
+-      void *l = rt_last_surface_hwnd ? rt_window_metal_layer(rt_last_surface_hwnd) : NULL; if (l) cocoa_log_layer(l); }
++      void *l = rt_last_surface_hwnd ? rt_window_metal_layer(rt_last_surface_hwnd) : NULL;
++      if (l && r == VK_SUCCESS) {
++          extern void house_presented_size(void *, unsigned, unsigned);
++          house_presented_size(l, sci.imageExtent.width, sci.imageExtent.height);
++      }
++      if (l) cocoa_log_layer(l); }
+     rt_log("[vulkan] vkCreateSwapchainKHR(%ux%u, %u images, format %d, present mode %d) -> %d\n",
+            ci->imageExtent.width, ci->imageExtent.height, ci->minImageCount, ci->imageFormat, ci->presentMode, r);
+     RET((uint32_t)r);
+@@ -914,6 +956,24 @@
+     }
+     VkResult r = p_vkQueuePresentKHR((VkQueue)PTR(A0), &pi);
+     if (r == VK_SUBOPTIMAL_KHR) r = VK_SUCCESS;   // see vkAcquireNextImageKHR
++    static int fps_label = -1;
++    if (fps_label < 0) {
++        const char *setting = getenv("HOUSEPARTY_FPS_LABEL");
++        fps_label = !setting || strcmp(setting, "0");
++    }
++    if (fps_label && r == VK_SUCCESS) {
++        static uint64_t since;
++        static unsigned frames;
++        uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++        if (!since) since = now;
++        else frames++;
++        if (now - since >= 1000000000ull) {
++            extern void house_show_fps(uint64_t, unsigned);
++            house_show_fps(rt_last_surface_hwnd, (unsigned)(frames * 1e9 / (now - since) + 0.5));
++            since = now;
++            frames = 0;
++        }
++    }
+     if (dump_on > 0) { snap_present(); skip_present(); }
+     rt_gpu_capture_frame();   // RT_GPU_CAPTURE (gpucapture.m)
+     if (n == 1 || n == 10 || n % 600 == 0 || r != VK_SUCCESS) rt_log("[vulkan] present #%llu -> %d\n", (unsigned long long)n, r);

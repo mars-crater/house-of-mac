@@ -8,6 +8,34 @@ patched DXVK-macOS pair in `build/dxvk/apple/x64`, with
 `tools/dxvk-apple-unified-memory.patch` applied before compiling DXGI.
 Older DXVK 3.1.1 and separate M3 app paths below are historical experiments.
 
+With the game window focused, press **Control–Command–F** to enter or leave
+macOS fullscreen. The same command is available in the **View** menu.
+
+A small **FPS** readout in the upper-left counts successful Vulkan presents.
+Set `HOUSEPARTY_FPS_LABEL=0` when launching from Terminal to hide it. For repeatable
+performance comparisons, pass `--profile` to the save-load test below.
+It prints five-second FPS and worst-frame measurements from the same
+post-load view, excluding startup and the first screenshot interval. Inspect
+`loaded.ppm` to confirm the same scene and camera before comparing runs.
+
+To exercise save loading with a private copy and capture post-load frames:
+
+```sh
+.venv/bin/python tests/load_save.py build-mac/HouseParty.app \
+  "$HOME/Library/Application Support/house-party-recomp/c/Saves/quick save.save"
+```
+
+In the original failing Shade run (`build-mac/load-crash.6Z49Ya`), Unity
+read `quick save`, loaded Original Story, and reached GameMain before
+`CancellationToken.ThrowIfCancellationRequested` in `RuntimeBuildAsync.MoveNext`
+escaped the translated process. The pinned game's FH4 handler marks this
+cloth build canceled and cleans it up. The port now takes the same path for
+that method's cancellation checks, leaving other exception types alone.
+`build-mac/load-save-inlwytig` on Shade contains a passing replay of a copy
+of the same quick save. The runtime logged handled async cancellations and
+continued presenting. `loaded.ppm` shows Rachael on the couch with dialogue
+choices; `escape.ppm` shows the subsequent dialogue after the input interval.
+
 Automatic graphics defaults use Unity's active device vendor, CPU count,
 physical RAM and graphics budget. The Apple medium default requires at
 least eight logical CPUs, 16 GiB RAM and 6 GiB graphics budget; otherwise
