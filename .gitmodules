@@ -1,0 +1,3 @@
+[submodule "vendor/Recomp-Framework"]
+	path = vendor/Recomp-Framework
+	url = https://github.com/NightSightProductions/Recomp-Framework
