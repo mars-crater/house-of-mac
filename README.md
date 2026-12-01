@@ -3,7 +3,8 @@
 This project builds the Windows x64 launcher and UnityPlayer as separate translations.
 The first runtime checkpoint is a hit on `F_160808690`, the body of Unity's
 `UnityMain2` export. The playability checkpoint is `Assets/Scenes/GameMain.unity`
-loaded with working input. Neither checkpoint has been observed.
+loaded with working input. The first checkpoint passed on Shade; no playable
+scene or input has been observed.
 
 ## Reproduce the input and translation
 
@@ -20,6 +21,7 @@ mkdir -p build
 .venv/bin/python inspect_depot.py input > build/depot.log
 make gen PYTHON=.venv/bin/python > build/gen.log 2>&1
 make gen-unityplayer PYTHON=.venv/bin/python > build/gen-unityplayer.log 2>&1
+make gen-baselib gen-gameassembly PYTHON=.venv/bin/python > build/gen-il2cpp.log 2>&1
 ```
 
 On the Mac, point `input` at the original depot instead. `inspect_depot.py`
@@ -27,8 +29,9 @@ opens files only for reading. Miranda's 257 files total 6,233,459,705 bytes,
 matching the uncompressed size for this exact manifest in
 [Steam app metadata](https://api.steamcmd.net/v1/info/611790). The tree fingerprint is
 `ad2bc1d7cfe38952bd07cad1589dda7793c41da47684c92c2205a6a082091081`.
-Compare the Mac's fingerprint to establish byte-for-byte transfer equality;
-the aggregate size alone doesn't verify Steam's individual file hashes.
+Shade's original produced the same file count, byte count and tree fingerprint,
+confirming byte-for-byte transfer equality for every named file. This is a
+comparison against the Mac original, not Steam's individual file hashes.
 
 ### Why these modules
 
@@ -49,8 +52,9 @@ the aggregate size alone doesn't verify Steam's individual file hashes.
   milestone, GameAssembly's mapped size (`0x4378000`) **alone** exceeds the
   framework's `0x4000000` reserved DLL segment. Plan a larger reservation and
   nonoverlapping rebases before depending on predictable mapping; the runtime
-  tries a non-fixed `mmap` outside the reservation. Neither GameAssembly nor
-  baselib is linked into this startup experiment. Steam, Burst, audio and
+  tries a non-fixed `mmap` outside the reservation. After the first Unity
+  startup run, module rules were added for baselib (`0x162000000`) and
+  GameAssembly (`0x164000000`) to test that fallback. Steam, Burst, audio and
   Vuplex/CEF plugins are present; their startup order is untested.
 * The translator reports unsupported instructions (including AVX in both
   modules). Those reports are static, not evidence that startup executes one.
@@ -79,7 +83,75 @@ These are static compile checks, not a linked executable or a runtime trace.
 file or directory`, then `OpenGL.framework/Headers/gl3.h` not found. The
 Linux cross-compile checks guest C; it cannot exercise Apple's runtime.
 
-## First Mac experiment
+## Native runtime evidence on Shade
+
+The ad-hoc signed `build-mac/HouseParty.app` passed `codesign --verify`.
+From the Shade workspace:
+
+```sh
+RT_WATCHDOG=10 HOUSEPARTY_STEAM_OFFLINE=1 \
+  build-mac/HouseParty.app/Contents/MacOS/HouseParty \
+  "$PWD/build-mac/depot/HouseParty.exe" "$PWD/build-mac/depot"
+```
+
+`unity-entry.log` records the rebased UnityPlayer loading and the `UnityMain2`
+probe firing before a null write in `F_160355960+0x100`. The Mac crash report
+confirms a native arm64 process with `F_160808690` on the stack. Implementing
+`GetNativeSystemInfo` using the framework's existing x64 `GetSystemInfo`
+advanced the next run to Unity's allocator configuration and an explicit
+fatal error (`unity-sysinfo.log`):
+
+```text
+[HouseParty] entered UnityMain2 at 0x160808690
+[win32] LoadLibrary(GameAssembly.dll) -> not available
+[user32] MessageBox "Fatal error": Failed to load il2cpp
+```
+
+No renderer failure was observed in either run.
+
+### IL2CPP build result
+
+The module build translated 164,445 GameAssembly and 1,789 baselib functions.
+The framework's non-fixed mapping returned `0x164d80000` rather than the
+requested `0x164000000` (`unity-il2cpp.log`). The project Makefile now reserves
+`0x8400000` bytes for DLL images in both the Mach-O layout and loader. After
+`make app BUILD=build-mac CC=clang PYTHON=.venv/bin/python`, the runtime
+loaded both modules and emitted `[HouseParty] entered il2cpp_init at 0x164359df0`.
+`unity-reserved.log` then showed a null COM token dereference. Reporting
+`E_NOTIMPL` for the unavailable context reached the metadata mapping request
+(`unity-context.log`; `unity-mapping.log` identifies `global-metadata.dat`).
+`CreateFileMappingW` now calls the framework's existing file mapping implementation.
+
+With these changes the app remains in `il2cpp_init` for over two minutes.
+`unity-metadata.log` and the two-second macOS sample `metadata-sample.txt`
+pin the main thread to `F_1643f88f0` querying the preceding VM region via
+`VirtualQuery`. The guest instruction at RVA `0x3f894f` tests `PAGE_READWRITE`
+and the loop walks backward while the region is writable and unguarded. The
+pinned implementation reports a committed, writable 4 KiB page even for
+untracked addresses. The watchdog stayed there; the test process was stopped
+after sampling (exit 143). This is before a scene or input test. The next
+isolated test is to compare `VirtualQuery` results against actual mapped and
+free ranges at a writable allocation boundary on Shade, then rerun the same
+app with accurate region extents and protections.
+
+On Shade, the workspace is `/Users/ate/Developer/house-of-mac/startup.aFJoUY`.
+`uname -m` reported `arm64`, `sw_vers` reported macOS 27.2.1 (26B131), and
+`xcrun clang --version` reported Apple clang 21.0.0. The Python 3.13 venv
+has arm64 wheels for the pinned Capstone and LIEF. `input` points to the
+original Steam depot; `cp -Rc "$(cd input && pwd -P)" build-mac/depot` made
+a separate APFS clone for execution. The C generated on Miranda and the
+framework's runtime, tools, build rules and Vulkan headers were copied to
+the workspace. `make -j3 runtime BUILD=build-mac CC=clang PYTHON=.venv/bin/python`
+passed there (`runtime.log`). LLDB over SSH could not obtain permission even
+to launch a trivial arm64 test program. `unityplayer.probes` therefore emits
+`[HouseParty] entered UnityMain2 at 0x160808690` from inside the translated
+entry point without requiring a debugger. For the local native link:
+
+```sh
+make -j4 boot BUILD=build-mac CC=clang PYTHON=.venv/bin/python \
+  GEN_CFLAGS='-O1 -g0 -arch arm64 -mmacosx-version-min=26.0 -Ivendor/Recomp-Framework/runtime -Wno-parentheses-equality' \
+  > boot.log 2>&1
+```
 
 The pinned framework requires arm64, macOS 26+, Xcode Command Line Tools,
 and the Python versions above. Verify `uname -m`, `sw_vers -productVersion`,

@@ -2,5 +2,7 @@
 /.venv/
 /gen/
 /gen_unityplayer/
+/gen_gameassembly/
+/gen_baselib/
 /build/
 /external/
