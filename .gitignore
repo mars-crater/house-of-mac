@@ -4,5 +4,9 @@
 /gen_unityplayer/
 /gen_gameassembly/
 /gen_baselib/
+/gen_dxgi/
+/gen_d3d11/
+/gen_vuplex/
+/gen_steam/
 /build/
 /external/

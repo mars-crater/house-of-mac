@@ -1,0 +1,31 @@
+--- kernel32.c
++++ kernel32.c
+@@ -239,6 +239,24 @@
+-    pthread_mutex_unlock(&vmu);
+-    // MEM_DECOMMIT: fresh zero pages (and the old ones go back to the system)
+     uint64_t lo = a & ~0xFFFull, hi = (a + A1 + 0xFFF) & ~0xFFFull;
+-    if (!A1 && r) hi = r->base + r->size;   // size 0: the whole region from that address
+-    if (hi > lo) mmap(PTR(lo), hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
++    if (type != MEM_DECOMMIT || !r || (!A1 && a != r->base) ||
++        A1 > r->base + r->size - a) {
++        pthread_mutex_unlock(&vmu);
++        set_last_error(487); RET(0); return;
++    }
++    if (!A1) hi = r->base + r->size;
++    // A guest page is 4 KiB; MAP_FIXED on Apple silicon replaces whole
++    // 16 KiB host pages. Zero partial pages without touching their neighbors.
++    uint64_t mask = (uint64_t)getpagesize() - 1;
++    uint64_t first = (lo + mask) & ~mask, last = hi & ~mask;
++    if (first < last) {
++        if (mmap(PTR(first), last-first, PROT_READ | PROT_WRITE,
++                 MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
++            pthread_mutex_unlock(&vmu);
++            set_last_error(8); RET(0); return;
++        }
++        memset(PTR(lo), 0, first-lo);
++        memset(PTR(last), 0, hi-last);
++    } else {
++        memset(PTR(lo), 0, hi-lo);
++    }
++    pthread_mutex_unlock(&vmu);
+     RET(1);

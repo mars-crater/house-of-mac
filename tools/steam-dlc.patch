@@ -1,0 +1,15 @@
+--- steam.c
++++ steam.c
+@@ -238,2 +238,10 @@
+-static void a_BIsSubscribedApp(CPU *c, int i, int s) { RET(S.online ? S.BIsSubscribedApp(S.apps, (uint32_t)A1) : 1); }
+-static void a_BIsDlcInstalled(CPU *c, int i, int s) { RET(S.online ? S.BIsDlcInstalled(S.apps, (uint32_t)A1) : 1); }
++extern bool house_party_explicit_files_present(void);
++static void a_BIsSubscribedApp(CPU *c, int i, int s) { RET(S.online && S.BIsSubscribedApp(S.apps, (uint32_t)A1)); }
++static void a_BIsDlcInstalled(CPU *c, int i, int s) {
++    uint32_t id = A1;
++    if (id != 944540) { RET(S.online && S.BIsDlcInstalled(S.apps, id)); return; }
++    bool installed = S.online && S.BIsSubscribedApp(S.apps, id)
++                     && house_party_explicit_files_present();
++    rt_log("[steam] explicit depot owned and present: %d\n", installed);
++    RET(installed);
++}

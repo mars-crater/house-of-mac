@@ -1,2 +1,28 @@
 # il2cpp_init (export RVA 0x359df0)
 164359df0 rt_log("[HouseParty] entered il2cpp_init at 0x164359df0\n");
+# GameMenu.SetStoryName: while the story selector is empty there is no
+# selection to display. Follow the existing no-dropdown return path before
+# saving RSI; leave populated selectors and managed list bounds checks intact.
+164aadfbb uint64_t selector = rd64(R_rbx + 0x468); uint64_t options = rd64(selector + 0x130); uint64_t list = options ? rd64(options + 0x10) : 0; if (list && !rd32(list + 0x18)) { rt_log("[menu] no installed story to select\n"); goto L_164aae218; }
+# Both GetNode bounds checks branch here. RCX is the node array only
+# after the chain check succeeds; retain the managed exception unchanged.
+165ebdc92 uint32_t chains = rd32(R_r9 + 0x18); rt_log("[IKSolverFullBody.GetNode] chain=%d chains=%u node=%d nodes=%d caller=%llx\n", (int32_t)R_rdx, chains, (int32_t)R_r8, (uint32_t)R_rdx < chains ? (int32_t)rd32(R_rcx + 0x18) : -1, (unsigned long long)rd64(R_rsp + 0x28));
+# EekUI.dll, pinned IL2CPP metadata. Distinguish menu actions from scene load.
+164aaf1c0 rt_log("[menu] GameMenu.ToggleCharacterSelect\n");
+164aadc80 rt_log("[menu] GameMenu.SelectCharacter\n");
+164aae540 rt_log("[menu] GameMenu.StartGame\n");
+164aab0d0 rt_log("[menu] GameMenu.InitializeMainGame\n");
+164aaf400 rt_log("[menu] GameMenu.TogglePreSessionOptions visible=%u\n", (unsigned)(uint8_t)C.rdx);
+# UnityEngine.CoreModule: a scene load notification, not a load request.
+166ce2a90 extern void house_scene_loaded(CPU *); house_scene_loaded(c);
+# ClothProcess.Init: seven direct raises allocate the exact type tested first
+# by its FH4 catch at 0x166fc2ed0 (type slot 0x167b8bfe0). In all seven
+# cases state 0 selects continuation 0x1658f0ee2: reload this and run the
+# normal result/cleanup epilogue. Other throws retain their normal path.
+1658f0f6f rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
+1658f1001 rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
+1658f105c rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
+1658f10af rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
+1658f11b7 rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
+1658f11fe rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;
+1658f1253 rt_log("[cloth] canceled preview initialization\n"); R_rbx = rd64(R_rsp + 0x730); goto L_1658f0f3a;

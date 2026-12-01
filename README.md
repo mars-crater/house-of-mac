@@ -134,6 +134,139 @@ isolated test is to compare `VirtualQuery` results against actual mapped and
 free ranges at a writable allocation boundary on Shade, then rerun the same
 app with accurate region extents and protections.
 
+### Finder launch and next failure
+
+`finder-startup.log` confirms the picker accepted the selected depot, and
+`finder-sample.txt` shows the same `VirtualQuery` loop as the command-line run.
+`virtual_query.c` retains tracked guest allocations and uses `mach_vm_region`
+to distinguish host mappings, their protection, and free ranges for other
+addresses. On Shade the old `input` symlink no longer resolved, so the build
+used `make app GAME_EXE=build-mac/depot/HouseParty.exe BUILD=build-mac CC=clang
+PYTHON=.venv/bin/python`. With the same scratch-depot launch, this passed
+the loop but aborted during garbage collection (exit 134, `unity-vm.log`):
+
+```text
+[rt] unimplemented import kernel32.dll!GetThreadContext (return 0x164400167)
+[user32] MessageBox "Fatal error in GC": SuspendThread loop failed
+```
+
+In the pinned runtime `SuspendThread` only returns zero; it does not stop a
+running guest thread. IL2CPP retries suspend/context/resume up to 1,000,000
+times. The next isolated test needs two guest threads: park one, capture its
+actual x64 stack pointer and integer registers at a consistent point, and
+resume it. Returning a fabricated context would make GC root scanning unsafe.
+
+### Graphics startup on Shade
+
+The macOS report for binary UUID `8FBB8DE3-0E31-3E4B-94C4-0242C05D3886`
+matches the GC abort above. Both worker threads were in `WaitForSingleObjectEx`.
+`gc_threads.c` now snapshots guest registers on entry to that wait and prevents
+a held worker returning to guest code until resumed. This handles the observed
+GC call site's integer-register reads only; it cannot suspend arbitrary running
+guest threads. Rebuilt and verified with `make app GAME_EXE=build-mac/depot/HouseParty.exe
+BUILD=build-mac CC=clang PYTHON=.venv/bin/python` and `codesign --verify build-mac/HouseParty.app`.
+
+The default scratch launch now initializes Unity's Input System and two-worker
+PhysX dispatcher and creates a `UnityWndClass` window. Unity's own log reports
+`d3d11: failed to load directx dlls (80029c4a)` and `InitializeEngineGraphics failed`.
+Repeating the identical command with `-force-glcore` reports `Forced GfxDevice
+'OpenGL Core' was not built from editor, shaders will not be available`.
+Neither run rendered a scene. The runtime logs are `unity-gc.log` and
+`unity-glcore.log`; the preserved Unity player logs are `graphics-default.log`
+and `graphics-glcore.log` in the Shade workspace. Next renderer checkpoint:
+a translated x64 D3D11/DXGI implementation must enumerate an adapter and
+create a D3D11 device on Shade before attempting full scene startup.
+
+### Translated D3D11 device experiment
+
+Used the official DXVK v3.1.1 release, matching the framework's DXVK gitlink
+`b1a1c99ab52b687cf950d62c88bc2fa316b41663`. On Miranda:
+
+```sh
+mkdir -p build/dxvk
+gh release download v3.1.1 -R doitsujin/dxvk -p dxvk-3.1.1.tar.gz -D build/dxvk
+echo '40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608  build/dxvk/dxvk-3.1.1.tar.gz' | sha256sum -c -
+tar xzf build/dxvk/dxvk-3.1.1.tar.gz -C build/dxvk
+make gen-dxgi gen-d3d11 PYTHON=.venv/bin/python
+.venv/bin/python -m ziglang cc -target x86_64-windows-gnu \
+  -isystem .venv/lib/python3.11/site-packages/ziglang/lib/libc/include/any-windows-any \
+  -O1 -funwind-tables -nostdlib -Wl,--entry,probe_entry -Wl,--subsystem,console \
+  tests/d3d11_device.c -lkernel32 -o build/dxvk/probe.exe
+# The framework reads a full 4096-byte first page even for a shorter PE.
+.venv/bin/python -c 'from pathlib import Path; p=Path("build/dxvk/probe.exe"); f=p.open("ab"); f.write(bytes(max(0,4096-p.stat().st_size))); f.close()'
+.venv/bin/python vendor/Recomp-Framework/tools/recomp64.py build/dxvk/probe.exe build/dxvk/probe-gen
+```
+
+Copy generated directories, `build/dxvk`, and project sources to the Shade workspace.
+Use the system driver for this experiment (Homebrew Mesa 26.3.1, without the
+framework's game-specific Mesa patches):
+
+```sh
+brew install mesa vulkan-loader vulkan-tools
+make -j4 app build-mac/device-probe BUILD=build-mac GAME_EXE=build-mac/depot/HouseParty.exe CC=clang PYTHON=.venv/bin/python
+export RT_MODULE_DIR="$PWD/build/dxvk/dxvk-3.1.1/x64"
+export RT_VULKAN_LIB=/opt/homebrew/opt/vulkan-loader/lib/libvulkan.1.dylib
+export VK_DRIVER_FILES=/opt/homebrew/opt/mesa/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
+build-mac/device-probe "$PWD/build/dxvk/probe.exe" "$PWD/build-mac/depot"
+HOUSEPARTY_STEAM_OFFLINE=1 build-mac/HouseParty.app/Contents/MacOS/HouseParty \
+  "$PWD/build-mac/depot/HouseParty.exe" "$PWD/build-mac/depot"
+```
+
+The first D3D11 DLL startup fault (`unity-dxvk.log`, `F_162ce7160+1212`)
+disappeared after binding DXVK's UCRT memory primitives to their vcruntime
+implementations. Both the probe and Unity then created a Vulkan instance
+through the translated DLLs. DXVK detected the Apple M3 but rejected the
+adapter before returning it to D3D11. `dxgi-kk.log` reports missing
+`fillModeNonSolid`; `dxgi-mvk.log`, from repeating the probe with the
+MoltenVK ICD, reports missing `geometryShader`. Native `vulkaninfo` confirms
+the feature bits (KosmicKrisp: both false; MoltenVK: only fillModeNonSolid true).
+The pinned DXVK requires both in `src/dxvk/dxvk_device_info.cpp`. Its failure
+path then branches to untranslated DXGI code at `0x162542655` constructing
+“Failed to initialize DXVK.” Fixing that branch alone cannot create a device.
+See `probe-dxvk.log`, `probe-mvk.log`, and `unity-dxvk-crt.log`. The probe
+did not reach either success marker on those two drivers.
+
+### Positive device and presentation test on Shade
+
+The Homebrew Mesa installation also provides Lavapipe, a CPU Vulkan
+driver. `probe-lvp-exit.log` records adapter enumeration, D3D11 feature
+level 11_0 device creation, and `[boot] entry returned 0` after releasing
+the device. Unity separately reports `[level 11.1]` on llvmpipe. In
+`unity-callback.log`, the runtime created an 800×450 three-image swapchain
+and reported `present #1 -> 0`. This is a real presentation milestone,
+not evidence of a playable scene. These tests did not use Wine or Rosetta.
+
+In addition to the generation steps above, run on Miranda:
+
+```sh
+make gen-unityplayer gen-vuplexwebviewwindows PYTHON=.venv/bin/python
+```
+
+Sync those generated directories and project sources to Shade. From the
+Shade workspace, with the original depot still separate from `build-mac/depot`:
+
+```sh
+export RT_MODULE_DIR="$PWD/build/dxvk/dxvk-3.1.1/x64"
+cp build-mac/depot/HouseParty_Data/Plugins/x86_64/VuplexWebViewWindows.dll \
+  "$RT_MODULE_DIR/vuplexwebviewwindows.dll"
+export RT_VULKAN_LIB=/opt/homebrew/opt/vulkan-loader/lib/libvulkan.1.dylib
+export VK_DRIVER_FILES=/opt/homebrew/opt/mesa/share/vulkan/icd.d/lvp_icd.aarch64.json
+export HOUSEPARTY_STEAM_API="$HOME/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/Frameworks/Steam Helper.app/Contents/MacOS/libsteam_api.dylib"
+export SteamAppId=611790 SteamGameId=611790
+unset HOUSEPARTY_STEAM_OFFLINE
+make -j4 app build-mac/device-probe GAME_EXE=build-mac/depot/HouseParty.exe BUILD=build-mac CC=clang PYTHON=.venv/bin/python
+build-mac/device-probe "$PWD/build/dxvk/probe.exe" "$PWD/build-mac/depot"
+build-mac/HouseParty.app/Contents/MacOS/HouseParty \
+  "$PWD/build-mac/depot/HouseParty.exe" "$PWD/build-mac/depot" \
+  -screen-fullscreen 0 -screen-width 800 -screen-height 450
+```
+
+Unity loaded the translated Vuplex plugin, identified House Party
+1.5.2.14289 and HDRP Medium, and confirmed a successful login through the
+running Mac Steam client. The game's own log still reports failed raw
+mouse/keyboard registration and TLS certificate decoding. `unity-ccd.log`
+records a successful present before a UnityPlayer MMX instruction trap.
+
 On Shade, the workspace is `/Users/ate/Developer/house-of-mac/startup.aFJoUY`.
 `uname -m` reported `arm64`, `sw_vers` reported macOS 27.2.1 (26B131), and
 `xcrun clang --version` reported Apple clang 21.0.0. The Python 3.13 venv
@@ -177,3 +310,140 @@ strict run use `RT_STRICT=1 build-mac/boot "$PWD/build-mac/depot/HouseParty.exe"
 "$PWD/build-mac/depot"`; stderr goes to `~/Library/Logs/house-party-recomp.log`
 when it is not a terminal. The eventual packaging target is `make app BUILD=build-mac`
 (`build-mac/HouseParty.app`, bundle ID `com.mars-crater.house-of-mac`).
+
+### Shade: story content and optional DLC
+
+The base depot alone has an empty story selector. With the licensed Steam
+account signed in, these commands downloaded the official stories and the
+separate Explicit Content Add-On, respectively:
+
+```sh
+/Applications/Steam.app/Contents/MacOS/steam_osx -console +download_depot 611790 611799 3792763159313354363
+/Applications/Steam.app/Contents/MacOS/steam_osx -console +download_depot 611790 944540 1737372676988932567
+```
+
+After Steam's `logs/console_log.txt` reports completion, stage the files into
+the scratch depot from the Shade build directory:
+
+```sh
+content="$HOME/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steamapps/content/app_611790"
+for depot in 611799 944540; do
+    rsync -r --ignore-existing "$content/depot_$depot/" build-mac/depot/
+done
+make -j3 app GAME_EXE=build-mac/depot/HouseParty.exe BUILD=build-mac CC=clang PYTHON=.venv/bin/python
+open -n "$PWD/build-mac/HouseParty.app"
+```
+
+On Shade all 11 DLC files (1,248,948,520 bytes) matched Steam's copies by
+SHA-256. `sysalloc-late.ppm` shows the rendered menu and `player-sysalloc.log`
+records `Set Rich Presence: Playing Original Story`. Neither proves that the
+DLC activates in gameplay. A later selection run (`original.log`) stopped in
+`IKSolverFullBody.GetNode`; `GameMain` and player movement remain unverified.
+
+### Public content inventory and regression checks (2026-12-01)
+
+[App 611790 public branch metadata](https://api.steamcmd.net/v1/info/611790)
+lists these Windows x64 depots. The names come from each DLC app's Steam
+metadata. On Shade, native `ISteamApps::BIsSubscribedApp` returned true for
+the base app and Explicit Content only. `BIsDlcInstalled(944540)` returned
+false even with all 11 files present in the scratch depot: `download_depot`
+does not install the Windows game in the Mac client's library.
+
+| Depot | Content | Public manifest | Account / scratch depot |
+|---|---|---|---|
+| 611791 | House Party 1.5.2.14289 | 2121367616345410477 | Base game, 257 payload files |
+| 611799 | Official stories and languages | 3792763159313354363 | Included, 555 files |
+| 944540 | Explicit Content Add-On | 1737372676988932567 | Owned, 11 files |
+| 1524910 | Detective Liz Katz in a Gritty Kitty Murder Mystery | 5852547333911730846 | Not subscribed |
+| 1648810 | Doja Cat | 1426540514662524461 | Not subscribed |
+| 2229630 | Halloween Holiday Pack | 5168707690587428021 | Not subscribed |
+| 2229631 | Winter Holiday Pack | 8160269019673577839 | Not subscribed |
+| 2363800 | Business and Pleasure Style Pack | 8578340142620792028 | Not subscribed |
+| 2783130 | Valentine's Day Holiday Pack | 7537161770716929069 | Not subscribed |
+| 3487780 | Supporter Pack | 9001128852420731654 | Not subscribed |
+| 4055790 | Nocturnal Temptations | 543942588377942295 | Not subscribed |
+
+The four installed stories are **Original Story**, **A Vickie Vixen
+Valentine**, **Combat Training**, and **Date Night With Brittney**. File
+presence does not verify scene loading, dialogue, animation, or DLC activation.
+
+From the Shade build directory, with `content` set as above:
+
+```sh
+.venv/bin/python tests/steam_content.py
+.venv/bin/python tests/content.py 611791 ../original/depot_611791 build-mac/depot
+.venv/bin/python tests/content.py 611799 "$content/depot_611799" build-mac/depot
+.venv/bin/python tests/content.py 944540 "$content/depot_944540" build-mac/depot
+.venv/bin/python tests/menu_smoke.py build-mac/HouseParty.app
+.venv/bin/python tests/menu_smoke.py --select-story build-mac/HouseParty.app
+```
+
+The content checks verify pinned tree hashes (both filenames and bytes)
+and every corresponding file in the merged depot. The menu smoke test runs
+the packaged executable without arguments, checks signing and architecture,
+sends a click, and requires fresh Unity, Steam, input, presentation, menu,
+and frame evidence. It leaves the logs and PPM in a new `house-party-smoke-*`
+directory beside the app. It does not assert that a story is playable.
+For a story-selection failure in `IKSolverFullBody.GetNode`, the probe at
+`0x165ebdc92` records the chain and node indices and applicable bounds before
+the original exception. Regenerate `gen_gameassembly` after changing probes.
+
+Shade passed the three depot checks: **823 files, 7,730,080,259 bytes**.
+The menu smoke passed with artifacts in `build-mac/house-party-smoke-klh7eqg2/`.
+In a subsequent run `ik-content-menu.ppm` and `ik-content-late.ppm` showed
+the transition to a rendered character model and gender selector; several
+button labels were not visible. The `--select-story` check requires Original
+Story rich presence and a different frame; inspect `selected.ppm` to verify
+its contents. Its passing would not establish gameplay or visible DLC
+activation. The project Steam bridge checks the native subscription and all
+11 expected Explicit Content files before reporting that depot installed.
+
+The recovered `char-confirm-late.ppm` shows the next checkpoint: the first-time
+Original Story options (“Show Tutorials”, “Censor Nudity”, “Legacy Intimacy”).
+`tests/menu_smoke.py --confirm-character build-mac/HouseParty.app` extends the
+menu check to the options handler and a newly presented frame for a profile
+that still shows those options. `GameMenu.StartGame` is also the callback for
+character confirmation, so its first invocation alone is not evidence that
+the gameplay scene loaded.
+
+On a first-time profile, `tests/menu_smoke.py --start-game build-mac/HouseParty.app`
+continues after the options handler reports visible. It waits for the actual
+`SceneManager.Internal_SceneLoaded` callback with path `Assets/Scenes/GameMain.unity`
+before requesting `before-escape.ppm` and `after-escape.ppm`. Inspect the frames
+for an identifiable pause menu or other input response: animated frames can
+differ even when no key is pressed.
+
+On Shade, the pinned framework's `VirtualFree(MEM_DECOMMIT)` erased bytes
+outside the requested 4 KiB guest page: byte 4096 changed when decommitting
+`[0,4096)`. `tools/guest-decommit.patch` limits page replacement to full host
+pages and zeroes only the requested portion of a partial page. The following
+probe passed against the app's rebuilt `kernel32.o` and failed against the
+unmodified framework object on the same Mac:
+
+```sh
+clang -arch arm64 -Wl,-dead_strip -Ivendor/Recomp-Framework/runtime \
+  tests/decommit.c build-mac/fw/kernel32.o -o build-mac/decommit-test
+build-mac/decommit-test
+```
+
+### Menu labels and character previews
+
+The blank button labels in `level2` reference Unity's `LegacyRuntime` font
+(path ID 10102 in `unity default resources`). It requests Arial and has no
+embedded font data. The port exposes macOS's four Arial faces in the guest
+`C:\Windows\Fonts` directory without replacing depot assets. The captured
+`system-fonts-menu.ppm` shows New Game, Settings, DLC Status and Customize.
+
+The earlier `customize-arrows.log` ends in an uncaught `OperationCanceledException`
+from `ClothProcess.Init`. The pinned GameAssembly has a local FH4 catch for
+the cancellation type; its continuation reloads `this` and finishes the
+method. The translation now follows that continuation at its seven direct
+cancellation sites. On Shade, `cloth-arrows.log` records four handled
+cancellations and later presentations; `cloth-arrows-right.ppm` shows the
+customizer and `cloth-arrows-end.ppm` the story character selector.
+
+`player-options-start.log` confirms `Loaded Story: Original Story` and
+`scene=GameMain`; the final screenshot in that run still showed “Finalizing
+scene.” A visible response to gameplay input has not been verified. Timed
+test harnesses terminate their own process: use `open -n build-mac/HouseParty.app`
+for a manual session with no automatic shutdown.

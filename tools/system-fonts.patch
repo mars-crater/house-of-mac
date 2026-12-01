@@ -1,0 +1,28 @@
+--- files.c
++++ files.c
+@@ -66,6 +66,25 @@
+     if (d && *d) snprintf(g_data, sizeof g_data, "%s", d);
+     else snprintf(g_data, sizeof g_data, "%s/Library/Application Support/%s", getenv("HOME") ? getenv("HOME") : "/tmp", rt_game.data_name);
+     mkdir_p(g_data);
++    // LegacyRuntime (the built-in Unity UI font) has no embedded outlines.
++    // Unity enumerates C:\Windows\Fonts; expose the local system faces there.
++    static const char *const arial[][2] = {
++        {"arial.ttf", "Arial.ttf"}, {"arialbd.ttf", "Arial Bold.ttf"},
++        {"ariali.ttf", "Arial Italic.ttf"}, {"arialbi.ttf", "Arial Bold Italic.ttf"},
++    };
++    char fonts[PATH_MAX];
++    if (snprintf(fonts, sizeof fonts, "%s/c/Windows/Fonts", g_data) < sizeof fonts) {
++        mkdir_p(fonts);
++        for (size_t i = 0; i < sizeof arial / sizeof arial[0]; ++i) {
++            char src[PATH_MAX], dst[PATH_MAX];
++            snprintf(src, sizeof src, "/System/Library/Fonts/Supplemental/%s", arial[i][1]);
++            if (snprintf(dst, sizeof dst, "%s/%s", fonts, arial[i][0]) >= sizeof dst)
++                continue;
++            if (!access(src, R_OK) && symlink(src, dst) && errno != EEXIST)
++                rt_log("[fonts] Could not expose %s: %s\n", arial[i][0], strerror(errno));
++        }
++    }
++
+     rt_log("[files] %s -> %s; other drives -> %s/<drive>\n", g_wcwd, g_root, g_data);
+ }
+ 

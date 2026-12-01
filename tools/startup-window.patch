@@ -1,0 +1,63 @@
+--- window.c
++++ window.c
+@@ -416,6 +416,12 @@
+     // geometry: the caller gives the outer window rect; the client is that minus the frame
+     int32_t sr[4]; rt_primary_rect(sr);
+     int l, t, r, b; insets(w, &l, &t, &r, &b);
++    // House Party creates a centered 320x240 bootstrap window and later
++    // requests that same outer rect again after creating its swapchain.
++    if (toplevel(w) && !strcmp(k->name, "UnityWndClass") && ww == 320 && hh == 240) {
++        ww *= 4; hh *= 4;
++        x = CW_USEDEFAULT;
++    }
+     if (ww == CW_USEDEFAULT || ww <= 0) { ww = 1280 + l + r; hh = 720 + t + b; }
+     if (x == CW_USEDEFAULT) { x = sr[0] + (sr[2] - sr[0] - ww) / 2; y = sr[1] + (sr[3] - sr[1] - hh) / 2; }
+     w->x = x + l; w->y = y + t; w->cw = ww - l - r; w->ch = hh - t - b;
+@@ -516,6 +522,14 @@
+ static int set_window_pos(CPU *c, uint64_t h, uint64_t after, int32_t x, int32_t y, int32_t cx, int32_t cy, uint32_t fl) {
+     Win *w = win_get(h);
+     if (!w) { set_last_error(1400); return 0; }
++    static int restored_startup_size;
++    if (!restored_startup_size && toplevel(w) && !strcmp(w->cls->name, "UnityWndClass") &&
++        fl == 0x14 && cx == 320 && cy == 240) {
++        int32_t screen[4]; rt_primary_rect(screen);
++        cx *= 4; cy *= 4;
++        x = (screen[0] + screen[2] - cx) / 2; y = (screen[1] + screen[3] - cy) / 2;
++        restored_startup_size = 1;
++    }
+     if (toplevel(w)) rt_log("[user32] SetWindowPos(0x%llx, after %lld, %d,%d %dx%d, flags 0x%x)\n", (unsigned long long)h, (long long)after, x, y, cx, cy, fl);
+     int l, t, r, b; insets(w, &l, &t, &r, &b);
+     if (fl & 0x20) { insets(w, &l, &t, &r, &b); if (w->ns) cocoa_window_set_style(w->ns, titled(w->style), !!(w->style & WS_THICKFRAME), !!(w->style & WS_MINIMIZEBOX)); }   // FRAMECHANGED
+@@ -1133,2 +1147,32 @@
+         if (!strncmp(what, "shot=", 5)) { rt_request_screenshot(what + 5); rt_log("[input] screenshot %s\n", what + 5); continue; }
++        if (!strncmp(what, "wait-file=", 10)) {
++            unsigned retries = 1200;
++            while (access(what+10, F_OK) && retries--)
++                usleep(100000);
++            if (!access(what+10, F_OK)) continue;
++            rt_log("[input] timed out waiting for %s\n", what+10);
++            break;
++        }
++        int px, py;
++        int positioned = sscanf(what, "click=%dx%d", &px, &py) == 2;
++        if ((!strcmp(what, "click") || positioned) && rt_last_surface_hwnd) {
++            uint64_t hwnd = rt_last_surface_hwnd;
++            // A left click in the client area, through the Cocoa event bridge.
++            uint64_t pos = 100 | (100u << 16);
++            if (positioned && px >= 0 && px <= 100 && py >= 0 && py <= 100) {
++                Win *w = win_get(hwnd);
++                int x, y, cw, ch;
++                cocoa_window_get_client(w->ns, &x, &y, &cw, &ch);
++                int dx = (cw-1)*px/100, dy = (ch-1)*py/100;
++                cocoa_set_cursor_pos(x+dx, y+dy);
++                pos = (uint16_t)dx | ((uint32_t)(uint16_t)dy << 16);
++            }
++            win_set_key(1, 1);
++            win_from_cocoa(hwnd, 0x201, 1, pos);
++            usleep(150000);
++            win_set_key(1, 0);
++            win_from_cocoa(hwnd, 0x202, 0, pos);
++            rt_log("[input] click\n");
++            continue;
++        }
+         static const struct { const char *n; uint16_t mac; } names[] = { { "esc", 0x35 }, { "enter", 0x24 }, { "up", 0x7E },
