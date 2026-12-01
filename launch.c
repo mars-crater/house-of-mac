@@ -18,7 +18,7 @@ int main(int argc, char **argv) {
     snprintf(resources, sizeof(resources), "%s.app/Contents/Resources", path);
     setenv("RT_MODULE_DIR", resources, 0);
     setenv("RT_VULKAN_LIB", "/opt/homebrew/opt/vulkan-loader/lib/libvulkan.1.dylib", 0);
-    setenv("VK_DRIVER_FILES", "/opt/homebrew/opt/mesa/share/vulkan/icd.d/lvp_icd.aarch64.json", 0);
+    setenv("VK_DRIVER_FILES", "/opt/homebrew/opt/molten-vk/etc/vulkan/icd.d/MoltenVK_icd.json", 0);
     setenv("SteamAppId", "611790", 0);
     setenv("SteamGameId", "611790", 0);
     const char *home = getenv("HOME");

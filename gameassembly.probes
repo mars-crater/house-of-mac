@@ -1,3 +1,6 @@
+# EekUI's medium capability predicate is shared by the default preset,
+# reflections and texture selection. Leave saved settings and other GPUs alone.
+164ab98b0 extern int house_apple_medium_default(CPU *); if (house_apple_medium_default(c)) { R_rax = 1; R_rsp += 8; return; }
 # il2cpp_init (export RVA 0x359df0)
 164359df0 rt_log("[HouseParty] entered il2cpp_init at 0x164359df0\n");
 # GameMenu.SetStoryName: while the story selector is empty there is no

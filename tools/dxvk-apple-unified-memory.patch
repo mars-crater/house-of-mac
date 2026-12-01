@@ -1,0 +1,21 @@
+diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
+index 3e8f630..17f940d 100644
+--- a/src/dxgi/dxgi_adapter.cpp
++++ b/src/dxgi/dxgi_adapter.cpp
+@@ -288,7 +288,15 @@ namespace dxvk {
+     // NVAPI or AGS/atiadlxx support.
+     // Report our device memory as shared memory,
+     // and some small amount for the carveout.
+-    if (options->emulateUMA && !m_adapter->isUnifiedMemoryArchitecture()) {
++    if (deviceProp.vendorID == 0x106b && m_adapter->isUnifiedMemoryArchitecture()) {
++      // Metal has one shared pool. Report its usable budget once, in the
++      // field consumed by D3D11 clients on unified-memory devices.
++      auto heaps = m_adapter->getMemoryHeapInfo();
++      sharedMemory = 0;
++      for (uint32_t i = 0; i < heaps.heapCount; i++)
++        sharedMemory += std::min(heaps.heaps[i].memoryBudget, memoryProp.memoryHeaps[i].size);
++      deviceMemory = 0;
++    } else if (options->emulateUMA && !m_adapter->isUnifiedMemoryArchitecture()) {
+       sharedMemory = deviceMemory;
+       deviceMemory = 128 * (1 << 20);
+     }

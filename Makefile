@@ -3,17 +3,29 @@ GAME_EXE = input/HouseParty.exe
 APP_NAME = HouseParty
 APP_DISPLAY = House Party
 BUNDLE_ID = com.mars-crater.house-of-mac
-GAME_SRC = game.c virtual_query.c gc_threads.c dxvk_crt.c directory.c raw_input.c preferences.c launch.c
+GAME_SRC = game.c virtual_query.c gc_threads.c dxvk_crt.c directory.c raw_input.c preferences.c launch.c host_memory.c graphics_defaults.c processor_groups.c
 EXTRA_LIBS_FORCE = $(BUILD)/libunityplayer.a $(BUILD)/libgameassembly.a $(BUILD)/libbaselib.a
 EXTRA_LIBS_FORCE += $(BUILD)/libdxgi.a $(BUILD)/libd3d11.a
 EXTRA_LIBS_FORCE += $(BUILD)/libvuplexwebviewwindows.a
-DXVK_DIR = build/dxvk/dxvk-3.1.1/x64
+DXVK_DIR = build/dxvk/apple/x64
 .DEFAULT_GOAL := boot
 include $(FW)/recomp.mk
 APP_FLAGS += --resource $(DXVK_DIR)/dxgi.dll --resource $(DXVK_DIR)/d3d11.dll \
              --resource $(dir $(GAME_EXE))HouseParty_Data/Plugins/x86_64/VuplexWebViewWindows.dll=vuplexwebviewwindows.dll
 $(BUILD)/fw/boot.o: CFLAGS += -Dmain=framework_main
 $(BUILD)/fw/boot.o: Makefile
+
+$(BUILD)/fw/vulkan.o: $(FW)/runtime/vulkan.c $(FW_HDR) tools/vulkan-instance-lifetime.patch
+	@mkdir -p $(@D)
+	cp $< $(@D)/vulkan.c
+	patch -s $(@D)/vulkan.c < tools/vulkan-instance-lifetime.patch
+	$(CC) $(CFLAGS) -c $(@D)/vulkan.c -o $@
+
+$(BUILD)/fw/display.o: $(FW)/runtime/display.c $(FW_HDR) tools/software-display.patch
+	@mkdir -p $(@D)
+	cp $< $(@D)/display.c
+	patch -s $(@D)/display.c < tools/software-display.patch
+	$(CC) $(CFLAGS) -c $(@D)/display.c -o $@
 
 $(BUILD)/fw/files.o: $(FW)/runtime/files.c $(FW_HDR) tools/system-fonts.patch
 	@mkdir -p $(@D)
@@ -22,6 +34,7 @@ $(BUILD)/fw/files.o: $(FW)/runtime/files.c $(FW_HDR) tools/system-fonts.patch
 	$(CC) $(CFLAGS) -c $(@D)/files.c -o $@
 
 $(BUILD)/fw/kernel32.o: CFLAGS += -DI_kernel32_dll_VirtualQuery=framework_virtual_query
+$(BUILD)/fw/kernel32.o: CFLAGS += -DI_kernel32_dll_GlobalMemoryStatusEx=framework_memory_ex -DI_kernel32_dll_GlobalMemoryStatus=framework_memory
 $(BUILD)/fw/kernel32.o: $(FW)/runtime/kernel32.c $(FW_HDR) Makefile tools/guest-decommit.patch
 	@mkdir -p $(@D)
 	cp $< $(@D)/kernel32.c
@@ -67,8 +80,8 @@ $(eval $(call MODULE_RULES,unityplayer,input/UnityPlayer.dll,gen_unityplayer,--r
 gen-unityplayer: TRANSLATE = $(PYTHON) tools/recomp_unity.py
 $(eval $(call MODULE_RULES,baselib,input/baselib.dll,gen_baselib,--rebase 162000000,))
 $(eval $(call MODULE_RULES,gameassembly,input/GameAssembly.dll,gen_gameassembly,--rebase 164000000 --probes gameassembly.probes,))
-$(eval $(call MODULE_RULES,dxgi,$(DXVK_DIR)/dxgi.dll,gen_dxgi,--rebase 162100000,))
-$(eval $(call MODULE_RULES,d3d11,$(DXVK_DIR)/d3d11.dll,gen_d3d11,--rebase 162700000,))
+$(eval $(call MODULE_RULES,dxgi,$(DXVK_DIR)/dxgi.dll,build/dxvk/apple/gen_dxgi,--rebase 162100000,))
+$(eval $(call MODULE_RULES,d3d11,$(DXVK_DIR)/d3d11.dll,build/dxvk/apple/gen_d3d11,--rebase 162700000,))
 $(eval $(call MODULE_RULES,vuplexwebviewwindows,input/HouseParty_Data/Plugins/x86_64/VuplexWebViewWindows.dll,gen_vuplex,--rebase 163000000,))
 
 $(BUILD)/device-probe: build/dxvk/probe-gen/code_0000.c build/dxvk/probe-gen/tables.c $(RT_OBJ) $(GAME_OBJ) $(BUILD)/fw/boot.o $(BUILD)/libdxgi.a $(BUILD)/libd3d11.a

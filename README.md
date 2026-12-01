@@ -1,5 +1,19 @@
 # House Party — Apple silicon startup experiment
 
+On Shade, open **`build-mac/HouseParty.app`** for the GPU version. For an
+explicit software-renderer comparison only, launch that same executable with
+`VK_DRIVER_FILES=/opt/homebrew/opt/mesa/share/vulkan/icd.d/lvp_icd.aarch64.json`.
+For frame timing, set `RT_FPS=1` before launch. The current build uses the
+patched DXVK-macOS pair in `build/dxvk/apple/x64`, with
+`tools/dxvk-apple-unified-memory.patch` applied before compiling DXGI.
+Older DXVK 3.1.1 and separate M3 app paths below are historical experiments.
+
+Automatic graphics defaults use Unity's active device vendor, CPU count,
+physical RAM and graphics budget. The Apple medium default requires at
+least eight logical CPUs, 16 GiB RAM and 6 GiB graphics budget; otherwise
+the game keeps its conservative default. These are startup policy thresholds,
+not measured FPS guarantees. Saved graphics selections still take precedence.
+
 This project builds the Windows x64 launcher and UnityPlayer as separate translations.
 The first runtime checkpoint is a hit on `F_160808690`, the body of Unity's
 `UnityMain2` export. The playability checkpoint is `Assets/Scenes/GameMain.unity`
@@ -444,6 +458,77 @@ customizer and `cloth-arrows-end.ppm` the story character selector.
 
 `player-options-start.log` confirms `Loaded Story: Original Story` and
 `scene=GameMain`; the final screenshot in that run still showed “Finalizing
-scene.” A visible response to gameplay input has not been verified. Timed
+scene.” In a subsequent untimed Finder launch on Shade, the player reported
+that the loading screen cleared. The same process (PID 183) was still running
+8m57s after launch, with Original Story and `scene=GameMain` in `Player.log`.
+That elapsed time includes the menus; the finalization duration was not measured.
+A visible response to gameplay input has not been verified. Timed
 test harnesses terminate their own process: use `open -n build-mac/HouseParty.app`
 for a manual session with no automatic shutdown.
+
+### Rendering performance on Shade
+
+The app's default Vulkan driver (Lavapipe) renders on the CPU. `RT_FPS=1`
+logs frame rates and frame times over five-second intervals. On Shade, the
+menu selected a 1440×936 swapchain even with an 800×450 launch request.
+At Potato quality, settled main-menu intervals measured 3.5–3.7 FPS with
+FSR off and 6.7–6.9 FPS with the game's **50% FSR resolution scaling**.
+The output resolution stayed the same; the 3D image is softer. Use the
+graphics settings to change it back. Logs: `perf-base.log`, `perf-fsr.log`
+and `player-perf-fsr.log` in the Shade workspace. These are menu figures.
+
+For comparison with a smaller output surface, the display shim supports
+`HOUSEPARTY_LOW_MODES=1`: add 800- and 960-wide modes at the panel aspect
+ratio where the resulting height is at least 480. Unity stores the selected
+resolution as a list index, so enabling this can change the selected size.
+To test and see the actual swapchain and timing:
+
+```sh
+HOUSEPARTY_LOW_MODES=1 RT_FPS=1 build-mac/HouseParty.app/Contents/MacOS/HouseParty
+```
+
+### M3 hardware-rendering control
+
+On Shade, the native Vulkan cube rendered 120 frames via Metal on the Apple
+M3 and exited 0 in 2.57 s (including startup). This checks the hardware
+driver independently of House Party, DXGI and D3D11; it is not game FPS.
+
+```sh
+VK_DRIVER_FILES=/opt/homebrew/opt/molten-vk/etc/vulkan/icd.d/MoltenVK_icd.json \
+  /opt/homebrew/opt/vulkan-tools/cube/vkcube.app/Contents/MacOS/vkcube --c 120
+```
+
+Evidence: `build-mac/m3-probe/m3-cube-120.log` and `mvk-info.txt` in the
+Shade workspace. MoltenVK reports `geometryShader=false`. The isolated
+alternative under test is `Gcenx/DXVK-macOS` commit
+`8f1e28deed3ad30802f7e1bdff428ec14e6e7817`: its D3D11 device setup only
+requests geometry shaders if the adapter reports them. Its distribution
+omits DXGI, so build **both DLLs from the same revision** for this probe.
+The first matched pair (Debian Bookworm MinGW GCC, legacy MSVCRT) translated
+and linked on Shade, but DXGI initialization called missing legacy CRT imports
+including `_initterm`, `calloc`, `malloc`, and `__iob_func`, then faulted
+before adapter enumeration. See `build-mac/m3-probe/probe.log`. This run
+did not test the fork's actual device creation on the M3.
+
+The matched pair rebuilt with LLVM-MinGW `20261117` (UCRT, add
+`#include <algorithm>` to `src/util/config/config.cpp` for libc++) **did**
+create a D3D11 feature-level 11_0 device: `build-mac/m3-ucrt-probe/probe.log`
+records `vkCreateDevice(Apple M3, vendor 0x106b, api 1.1.357) -> 0` and
+`[boot] entry returned 0`. The PE inputs under `build/gpu-probe/pe-ucrt`
+are SHA-256 `a5d87bc877bb4f2de434c7ba817b3949db121e9f8c906b7e780d74ed2d1768f7`
+(DXGI) and `eef08f7973df4b69380233d66f64cda9d101e1bbef03eee60459016136247df9`
+(D3D11). Unity reported `Renderer: Apple M3` but initially aborted on a
+Vulkan procedure lookup after destroying a temporary instance. Applying
+`tools/vulkan-instance-lifetime.patch` to the isolated runtime's `vulkan.c`
+keeps lookup from using that destroyed handle. The resulting signed arm64
+test app (UUID `CFF0D364-AE99-3ED2-BA84-C41BCB219792`) rendered the disclaimer
+at 1280×896 and about 60 FPS once warm. Screenshot and logs:
+`build-mac/m3-ucrt-probe/house-party-smoke-yyumwdn0/`. The timed click
+missed the disclaimer in this run; that FPS does not describe the 3D menu.
+
+Launch the **experimental** app on Shade from the workspace with:
+
+```sh
+VK_DRIVER_FILES=/opt/homebrew/opt/molten-vk/etc/vulkan/icd.d/MoltenVK_icd.json \
+  RT_FPS=1 build-mac/m3-ucrt-probe/HouseParty.app/Contents/MacOS/HouseParty
+```

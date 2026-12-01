@@ -1,0 +1,19 @@
+--- display.c
++++ display.c
+@@ -99,6 +99,16 @@
+             uint32_t g = d->w, b = d->h; while (b) { uint32_t t = g % b; g = b; b = t; }
+             uint32_t p = d->w / g, q = d->h / g;
+             static const uint32_t widths[] = { 1280, 1440, 1600, 1680, 1920, 2240, 2560, 2880, 3200, 3840, 5120 };
++            // Give the CPU renderer lower resolution choices at the panel's
++            // aspect ratio. Keep all existing modes available in Settings.
++            const char *software = getenv("HOUSEPARTY_LOW_MODES");
++            if (software && !strcmp(software, "1") && p <= 64) {
++                const uint32_t low[] = { 800, 960 };
++                for (size_t i = 0; i < sizeof low / sizeof *low; ++i) {
++                    uint32_t k = low[i] / p;
++                    if (k) add_mode(d, k * p, k * q, d->hz);
++                }
++            }
+             for (size_t i = 0; p <= 64 && i < sizeof widths / sizeof *widths; i++) {
+                 uint32_t k = widths[i] / p;
+                 if (k && k * p <= (d->capw ? d->capw : d->w)) add_mode(d, k * p, k * q, d->hz);

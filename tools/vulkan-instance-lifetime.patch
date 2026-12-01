@@ -1,0 +1,76 @@
+--- vulkan.c
++++ vulkan.c
+@@ -25,7 +25,12 @@
+ #define KOSMICKRISP_ICD "/usr/local/share/vulkan/icd.d/libkosmickrisp_icd.json"
+ 
+ static PFN_vkGetInstanceProcAddr host_gipa;
+-static VkInstance g_inst;
++static pthread_mutex_t instances_mu = PTHREAD_MUTEX_INITIALIZER;
++typedef struct InstanceNode {
++    VkInstance handle;
++    struct InstanceNode *next;
++} InstanceNode;
++static InstanceNode *instances;
+ static pthread_once_t vk_once = PTHREAD_ONCE_INIT;
+ 
+ // The KosmicKrisp we ship (make kosmickrisp): <exe dir>/kosmickrisp in a dev build; in the app bundle the ICD json
+@@ -85,8 +90,10 @@
+ static PFN_vkVoidFunction vk_proc(const char *name) {
+     pthread_once(&vk_once, vk_open);
+     if (!host_gipa) return NULL;
+-    PFN_vkVoidFunction f = host_gipa(g_inst, name);
+-    if (!f && g_inst) f = host_gipa(NULL, name);   // global commands
++    pthread_mutex_lock(&instances_mu);
++    PFN_vkVoidFunction f = host_gipa(instances ? instances->handle : NULL, name);
++    if (!f && instances) f = host_gipa(NULL, name);
++    pthread_mutex_unlock(&instances_mu);
+     return f;
+ }
+ static void vk_missing(const char *name) {
+@@ -107,7 +114,24 @@
+     pthread_mutex_unlock(&mu);
+     if (!dup) rt_log("[vulkan] %s failed: %d\n", name, r);
+ }
++#define I_vulkan_1_dll_vkDestroyInstance unused_destroy_instance_thunk
+ #include "vk_thunks.h"
++#undef I_vulkan_1_dll_vkDestroyInstance
++void I_vulkan_1_dll_vkDestroyInstance(CPU *c) {
++    VkInstance instance = (VkInstance)PTR(A0);
++    if (!instance) return;
++    PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)host_gipa(instance, "vkDestroyInstance");
++    pthread_mutex_lock(&instances_mu);
++    InstanceNode **link = &instances;
++    while (*link && (*link)->handle != instance) link = &(*link)->next;
++    if (*link) {
++        InstanceNode *node = *link;
++        *link = node->next;
++        free(node);
++    }
++    pthread_mutex_unlock(&instances_mu);
++    destroy(instance, NULL);
++}
+ 
+ static int has_ext(const VkExtensionProperties *av, uint32_t n, const char *e) {
+     for (uint32_t i = 0; i < n; i++) if (!strcmp(av[i].extensionName, e)) return 1;
+@@ -194,7 +218,20 @@
+            ai && ai->pApplicationName ? ai->pApplicationName : "", ai && ai->pEngineName ? ai->pEngineName : "",
+            ai ? VK_API_VERSION_MAJOR(ai->apiVersion) : 1, ai ? VK_API_VERSION_MINOR(ai->apiVersion) : 0, r);
+     for (uint32_t i = 0; i < ne; i++) rt_log("[vulkan]   +%s\n", ext[i]);
+-    if (r == VK_SUCCESS) g_inst = *out;
++    if (r == VK_SUCCESS) {
++        InstanceNode *node = malloc(sizeof *node);
++        if (!node) {
++            ((PFN_vkDestroyInstance)host_gipa(*out, "vkDestroyInstance"))(*out, NULL);
++            *out = VK_NULL_HANDLE;
++            r = VK_ERROR_OUT_OF_HOST_MEMORY;
++        } else {
++            node->handle = *out;
++            pthread_mutex_lock(&instances_mu);
++            node->next = instances;
++            instances = node;
++            pthread_mutex_unlock(&instances_mu);
++        }
++    }
+     free(av); free(ly);
+     RET((uint32_t)r);
+ }
