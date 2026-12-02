@@ -1,0 +1,64 @@
+--- handles.c
++++ handles.c
+@@ -377,14 +377,34 @@
+ // ---------------- threads ----------------
+ typedef struct { CPU *cpu; uint64_t start, param; HObj *obj; uint64_t handle; } ThreadStart;
++static __thread uint64_t self_handle;
++static __thread uint32_t thread_exit_code;
++static void thread_finished(void *p) {
++    ThreadStart *ts = p;
++    // GameAssembly's DllMain handles DLL_THREAD_DETACH by invoking its
++    // registered IL2CPP cleanup callback for the exiting thread's TLS.
++    const GModule *game = rt_find_module("gameassembly");
++    if (game && rt_module_loaded(game)) {
++        uint64_t args[] = {game->base, 3, 0};
++        guest_call(ts->cpu, 0x16434ed20, 3, args);
++    }
++    h_lock();
++    ts->obj->exit_code = thread_exit_code;
++    ts->obj->state = 1;
++    h_wake(ts->obj);
++    h_unlock();
++    h_release(ts->handle);
++    free(ts);
++}
+ static void *thread_main(void *p) {
+     ThreadStart *ts = p;
++    self_handle = ts->handle;
++    pthread_cleanup_push(thread_finished, ts);
+     rt_thread_signals();
+     rt_set_cur(ts->cpu);
+     h_lock(); while (ts->obj->suspended) pthread_cond_wait(&hcv, &hmu); h_unlock();
+     uint64_t a[1] = { ts->param };
+-    uint64_t r = guest_call(ts->cpu, ts->start, 1, a);
+-    h_lock(); ts->obj->state = 1; ts->obj->exit_code = (uint32_t)r; h_wake(ts->obj); h_unlock();
++    thread_exit_code = (uint32_t)guest_call(ts->cpu, ts->start, 1, a);
++    pthread_cleanup_pop(1);
+     return NULL;
+ }
+-static __thread uint64_t self_handle;
+ uint64_t thread_self_handle(void) {
+@@ -403,3 +423,4 @@
+     ts->obj->refs = 0;
+     uint64_t h = h_new(ts->obj);
++    ts->handle = h;
+     ts->obj->refs = 2;   // the caller's handle + the running thread
+@@ -411,4 +432,11 @@
+     pthread_t t;
+-    if (pthread_create(&t, &at, thread_main, ts)) { RET(0); return; }
+-    ts->obj->pt = t;
++    HObj *obj = ts->obj;
++    int error = pthread_create(&t, &at, thread_main, ts);
++    pthread_attr_destroy(&at);
++    if (error) {
++        h_release(h); h_release(h);
++        free(ts);
++        RET(0); return;
++    }
++    obj->pt = t;
+     RET(h);
+@@ -443,3 +471,4 @@
+ void I_kernel32_dll_ExitThread(CPU *c) {
+     rt_log("[win32] ExitThread(%u)\n", (unsigned)A0);
++    thread_exit_code = (uint32_t)A0;
+     pthread_exit(NULL);

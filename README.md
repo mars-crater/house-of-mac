@@ -20,6 +20,14 @@ launch arguments averaged 40.4 FPS (39.6–41.7 across five-second intervals;
 one 183 ms frame), in `build-mac/render-test-qlmeed63`. This is a stationary scene benchmark,
 not a 40 FPS minimum throughout the story.
 
+On shutdown, GameAssembly's managed worker uses an FH4 catch for
+`NativeThreadAbortException`. The port runs the pinned wait-path cleanup
+and resumes the worker's normal detach epilogue. Exiting translated threads
+also deliver GameAssembly's thread-detach notification before waking joiners.
+On Shade, window close exited 0 both from the menu and from the loaded
+couch save (`build-mac/render-test-cznskjnq`). `tests/load_save.py --quit`
+checks for a clean exit from a copied save.
+
 With the game window focused, press **Control–Command–F** to enter or leave
 macOS fullscreen. The same command is available in the **View** menu.
 

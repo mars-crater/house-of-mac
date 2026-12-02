@@ -10,7 +10,7 @@ import time
 from menu_smoke import frame_written, text, version
 
 
-def run(app, save, profile=False):
+def run(app, save, profile=False, quit_test=False):
     if subprocess.run(["pgrep", "-x", "HouseParty"], stdout=subprocess.DEVNULL).returncode == 0:
         raise SystemExit("A game instance is using the player and runtime logs")
     out = Path(tempfile.mkdtemp(prefix="load-save-", dir=app.parent))
@@ -26,7 +26,9 @@ def run(app, save, profile=False):
               f"25000:click=19x54,3000:click=24x50,115000:click,0:wait-file={out}/GameMain,70000:shot={before},"
               f"{35000 if profile else 5000}:esc,5000:shot={after}")
     env = dict(os.environ, HOUSEPARTY_DATA_DIR=str(out / "data"), HOUSEPARTY_TRACE_SCENES="1",
-               RT_INPUT_SCRIPT=script)
+               HOUSEPARTY_BENCHMARK_PREFS="1", RT_INPUT_SCRIPT=script)
+    if quit_test:
+        env["RT_INPUT_SCRIPT"] += f",0:wait-file={out}/quit,0:close"
     if profile:
         env.update(RT_FPS="1", RT_LOGTIME="1")
     with (out / "launcher.log").open("w") as stream:
@@ -50,6 +52,12 @@ def run(app, save, profile=False):
                         # The first five-second interval can include screenshot readback.
                         print("Post-load frame timing (first interval discarded):")
                         print("\n".join(samples[1:]) or "No complete timing intervals")
+                    if quit_test:
+                        (out / "quit").touch()
+                        status = proc.wait(timeout=60)
+                        if status != 0:
+                            raise SystemExit(f"Crash on quit: exit={status}")
+                        print("PASS: game window closed and process exited with status 0")
                     return
                 time.sleep(1)
             raise SystemExit(f"Load did not reach both post-load frames; exit={proc.poll()}")
@@ -68,5 +76,6 @@ if __name__ == "__main__":
     parser.add_argument("save", type=Path)
     parser.add_argument("--profile", action="store_true",
                         help="record an extra 30 seconds of post-load frame timing before Escape")
+    parser.add_argument("--quit", action="store_true", help="require clean window-close shutdown after load")
     args = parser.parse_args()
-    run(args.app.resolve(), args.save.resolve(strict=True), args.profile)
+    run(args.app.resolve(), args.save.resolve(strict=True), args.profile, args.quit)

@@ -68,7 +68,14 @@ $(BUILD)/fw/steam.o: $(FW)/runtime/steam.c $(FW_HDR) Makefile tools/steam-dlc.pa
 	patch -s $(@D)/steam.c < tools/steam-dlc.patch
 	$(CC) $(CFLAGS) -c $(@D)/steam.c -o $@
 $(BUILD)/fw/handles.o: CFLAGS += -DI_kernel32_dll_WaitForSingleObjectEx=framework_wait_ex -DI_kernel32_dll_SuspendThread=framework_suspend -DI_kernel32_dll_ResumeThread=framework_resume
-$(BUILD)/fw/handles.o: Makefile
+$(BUILD)/fw/handles.o: $(FW)/runtime/handles.c $(FW_HDR) Makefile tools/thread-completion.patch
+	@mkdir -p $(@D)
+	cp $< $(@D)/handles.c
+	patch -s $(@D)/handles.c < tools/thread-completion.patch
+	$(CC) $(CFLAGS) -c $(@D)/handles.c -o $@
+$(BUILD)/fw/cxxeh.o: worker_abort.c $(FW)/runtime/cxxeh.c $(FW_HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c worker_abort.c -o $@
 $(BUILD)/fw/handles.o: CFLAGS += -DI_kernel32_dll_WaitForSingleObject=framework_wait_single -DI_kernel32_dll_WaitForMultipleObjects=framework_wait_multiple -DI_kernel32_dll_WaitForMultipleObjectsEx=framework_wait_multiple_ex
 $(BUILD)/fw/kernel32.o: CFLAGS += -DI_kernel32_dll_Sleep=framework_sleep
 $(BUILD)/fw/kernel32.o: CFLAGS += -DI_kernel32_dll_EnterCriticalSection=framework_enter_cs

@@ -203,6 +203,7 @@ void I_steam_api64_dll_SteamAPI_ISteamUser_GetSteamID(CPU *c) {
 // four-argument x64 C++ exception directly instead of importing vcruntime.
 void framework_raise_exception(CPU *);
 void rt_cxx_throw(CPU *, uint64_t object, uint64_t throw_info);
+void house_worker_abort(CPU *);
 void I_kernel32_dll_RaiseException(CPU *c) {
     if (A0 == 0xe06d7363 && A2 == 4 && A3 && rd64(A3) == 0x19930520) {
         uint64_t base = rd64(A3 + 24), info = rd64(A3 + 16);
@@ -211,6 +212,8 @@ void I_kernel32_dll_RaiseException(CPU *c) {
             if (rd32(types)) {
                 uint64_t type = base + rd32(types + 4);
                 const char *name = PTR(base + rd32(type + 4) + 16);
+                if (!strcmp(name, ".?AUNativeThreadAbortException@Thread@vm@il2cpp@@"))
+                    house_worker_abort(c);
                 if (!strcmp(name, ".?AUIl2CppExceptionWrapper@@")) {
                     uint64_t exception = rd64(rd64(A3 + 8)), klass = rd64(exception);
                     rt_log("[il2cpp] exception %s.%s\n", (char *)PTR(rd64(klass + 24)), (char *)PTR(rd64(klass + 16)));

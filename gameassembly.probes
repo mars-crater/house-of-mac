@@ -52,3 +52,6 @@
 # At the game's resolution preference clamp, select a valid 1080p list entry
 # for the legacy default. The original setter persists the resulting index.
 164aa60f1 extern int house_default_mode(uint64_t,int); R_rbx = (uint32_t)house_default_mode(R_rdi,(int)R_rbx);
+# Managed worker invocation: FH4's typed abort catch continues at 0x16439c6d5,
+# which reloads RBX before entering the normal detach/cleanup epilogue.
+16439c6be extern jmp_buf *house_worker_site(uint64_t); if (_setjmp(*house_worker_site(R_rsp))) { R_rsp=C.rsp; R_rdi=C.rdi; R_rax=C.rax; R_rcx=C.rcx; R_rdx=C.rdx; R_r8=C.r8; R_rbx=rd64(R_rsp + 0x30); goto L_16439c6da; }
