@@ -1,5 +1,4 @@
 #include "rt.h"
-#include "handles.h"
 
 // DXVK's MinGW build imports these primitives through UCRT API sets.
 // The framework provides the same Win64 ABI under the vcruntime140 names.
@@ -25,25 +24,11 @@ void I_api_ms_win_crt_runtime_l1_1_0_dll__beginthreadex(CPU *c) {
 // is not process shutdown.
 void I_ntdll_dll_RtlDllShutdownInProgress(CPU *c) { RET(0); }
 
-void I_kernel32_dll_OpenThread(CPU *);
-void I_kernel32_dll_CloseHandle(CPU *);
+void I_kernel32_dll_ExitThread(CPU *);
 void I_api_ms_win_crt_runtime_l1_1_0_dll__endthreadex(CPU *c) {
-    uint32_t status = A0;
-    A2 = rt_thread_id();
-    I_kernel32_dll_OpenThread(c);
-    uint64_t handle = c->rax;
-    h_lock();
-    HObj *thread = h_get(handle);
-    if (thread) {
-        thread->state = 1;
-        thread->exit_code = status;
-        h_wake(thread);
-    }
-    h_unlock();
-    A0 = handle;
-    I_kernel32_dll_CloseHandle(c); // OpenThread reference
-    I_kernel32_dll_CloseHandle(c); // running-thread reference
-    pthread_exit(NULL);
+    // The thread cleanup handler delivers DLL_THREAD_DETACH, signals joiners,
+    // and releases the running reference, including on an explicit exit.
+    I_kernel32_dll_ExitThread(c);
 }
 
 void I_kernel32_dll_FreeLibraryAndExitThread(CPU *c) {
