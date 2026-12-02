@@ -39,6 +39,11 @@ def mmx(self, insn, mnemonic, ops):
 
 
 def vec(self, insn, mnemonic, ops):
+    if 0x160010000 <= self.addr < 0x160020000 and mnemonic in ("pshufb", "pmaddubsw") and self.isx(ops[0]):
+        dest = self.xmm(ops[0])
+        src = self.xmm(ops[1]) if self.isx(ops[1]) else f"rdx({self.ea(ops[1])})"
+        self.e(f"{dest} = house_{mnemonic}({dest}, {src});")
+        return True
     if mnemonic == "mpsadbw" and self.isx(ops[0]):
         dest = self.xmm(ops[0])
         src = self.xmm(ops[1]) if self.isx(ops[1]) else f"rdx({self.ea(ops[1])})"

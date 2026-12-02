@@ -76,14 +76,17 @@ $(BUILD)/fw/handles.o: CFLAGS += -DI_kernel32_dll_AcquireSRWLockShared=framework
 
 # GameAssembly's last page is at 0x168377fff. Keep the loader's bounds
 # check and the Mach-O zero-fill reservation in agreement.
-$(BUILD)/fw/rt.o: $(FW)/runtime/rt.c $(FW_HDR) Makefile
+$(BUILD)/fw/rt.o: $(FW)/runtime/rt.c $(FW_HDR) Makefile tools/module-lookup-cache.patch
 	@mkdir -p $(@D)
 	sed -e '/^#define DLL_SEGMENT_SIZE /s/0x4000000/0x8400000/' \
 	    -e '/^__asm__(".zerofill __GUESTDLL/s/0x4000000/0x8400000/' $< > $(@D)/rt.c
+	patch -s $(@D)/rt.c < tools/module-lookup-cache.patch
 	$(CC) $(CFLAGS) -c $(@D)/rt.c -o $@
 
 $(eval $(call MODULE_RULES,unityplayer,input/UnityPlayer.dll,gen_unityplayer,--rebase 160000000 --probes unityplayer.probes,))
 gen-unityplayer: TRANSLATE = $(PYTHON) tools/recomp_unity.py
+$(BUILD)/gen_unityplayer/code_0000.o: GEN_CFLAGS += -include tools/unity-video-neon.h
+$(BUILD)/gen_unityplayer/code_0000.o: tools/unity-video-neon.h
 $(eval $(call MODULE_RULES,baselib,input/baselib.dll,gen_baselib,--rebase 162000000,))
 $(eval $(call MODULE_RULES,gameassembly,input/GameAssembly.dll,gen_gameassembly,--rebase 164000000 --probes gameassembly.probes,))
 $(eval $(call MODULE_RULES,dxgi,$(DXVK_DIR)/dxgi.dll,build/dxvk/apple/gen_dxgi,--rebase 162100000,))

@@ -8,10 +8,36 @@ patched DXVK-macOS pair in `build/dxvk/apple/x64`, with
 `tools/dxvk-apple-unified-memory.patch` applied before compiling DXGI.
 Older DXVK 3.1.1 and separate M3 app paths below are historical experiments.
 
+**Shade M3 milestone: 40 FPS average in the Original Story couch save.**
+The Finder launch uses three Unity job workers, `-force-gfx-direct`, and
+`MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0`. On Potato with the game's 50%
+FSR scale, VSync off and frame caps disabled, two independent loads produced
+1920×1080 output and averaged 43.1 and 41.4 FPS over eight five-second
+intervals each, excluding the screenshot interval. Slowest interval: 39.8
+FPS; worst individual frame: 118 ms. See `build-mac/render-test-7io11suu`
+and `build-mac/render-test-o37l5lp6`. A third replay with the final Finder
+launch arguments averaged 40.4 FPS (39.6–41.7 across five-second intervals;
+one 183 ms frame), in `build-mac/render-test-qlmeed63`. This is a stationary scene benchmark,
+not a 40 FPS minimum throughout the story.
+
 With the game window focused, press **Control–Command–F** to enter or leave
 macOS fullscreen. The same command is available in the **View** menu.
 
 A small **FPS** readout in the upper-left counts successful Vulkan presents.
+The Finder app requests 1920×1080. The game also reapplies a saved *mode
+index* when loading a scene. On Shade the old default at index 1 selected
+1440×936. The port now advertises Full HD and selects it once from the game's
+actual mode list for its startup default; subsequent Settings changes use
+the game's own selection logic.
+
+The translated DLL runtime caches successful indirect-call lookups per thread.
+To compare against binary search, launch with `HOUSEPARTY_DISABLE_LOOKUP_CACHE=1`.
+On Shade, four quick-save replays in off/on/on/off order produced 1920×1080
+gameplay frames without a fullscreen toggle or Metal capture. In the
+reverse-order pair (`build-mac/render-test-dnkj_xjf` / `render-test-xdyxjweg`),
+both runs averaged about 19 FPS, while median process CPU dropped from 235%
+to 194% with caching. System GPU utilization was about 99% in both.
+
 Set `HOUSEPARTY_FPS_LABEL=0` when launching from Terminal to hide it. For repeatable
 performance comparisons, pass `--profile` to the save-load test below.
 It prints five-second FPS and worst-frame measurements from the same

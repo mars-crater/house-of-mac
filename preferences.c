@@ -4,7 +4,36 @@
 
 // Keep Unity's HKCU values in the app's preferences domain. A key handle
 // owns its normalized path; registry data retains its type and byte count.
-static const CFStringRef domain = CFSTR("com.mars-crater.house-of-mac");
+static CFStringRef prefs_domain(void) {
+    // Benchmark profiles must not write Unity settings into the Finder app.
+    return getenv("HOUSEPARTY_BENCHMARK_PREFS") ? CFSTR("com.mars-crater.house-of-mac.benchmark")
+                                               : CFSTR("com.mars-crater.house-of-mac");
+}
+int house_default_mode(uint64_t list, int index) {
+    static int checked;
+    const char *width = getenv("HOUSEPARTY_RENDER_WIDTH");
+    const char *height = getenv("HOUSEPARTY_RENDER_HEIGHT");
+    if (checked || !width || !height || strcmp(width, "1920") || strcmp(height, "1080")) return index;
+    checked = 1;
+    CFStringRef key = CFSTR("HousePartyFHDDefaultApplied");
+    if (CFPreferencesGetAppBooleanValue(key, prefs_domain(), NULL)) return index;
+    // On the pinned game the old startup preference was index 1. Leave
+    // other selections alone. Each Unity Resolution is four 32-bit fields.
+    if (index == 1 || index == 0) {
+        uint64_t items = rd64(list + 0x10);
+        for (int i = 0; items && i < (int)rd32(list + 0x18); i++) {
+            uint64_t mode = items + 0x20 + (uint64_t)i * 16;
+            if (rd32(mode) == 1920 && rd32(mode + 4) == 1080) {
+                index = i;
+                rt_log("[graphics] selected Full HD mode %d\n", i);
+                break;
+            }
+        }
+    }
+    CFPreferencesSetAppValue(key, kCFBooleanTrue, prefs_domain());
+    CFPreferencesAppSynchronize(prefs_domain());
+    return index;
+}
 static void release_key(HObj *h) { CFRelease(h->data); }
 static CFStringRef path_of(uint64_t handle) {
     if ((uint32_t)handle == 0x80000001) return CFRetain(CFSTR("HKCU"));
@@ -33,11 +62,11 @@ static void open_key(CPU *c, uint64_t output, int create, uint64_t disposition) 
     wr64(output, 0);
     CFStringRef path = child(A0, A1, 1, '\\');
     if (!path) { RET(2); return; }
-    CFPropertyListRef exists = CFPreferencesCopyAppValue(path, domain);
+    CFPropertyListRef exists = CFPreferencesCopyAppValue(path, prefs_domain());
     if (!exists && !create) { CFRelease(path); RET(2); return; }
     if (disposition) wr32(disposition, exists ? 2 : 1);
     if (exists) CFRelease(exists);
-    else CFPreferencesSetAppValue(path, kCFBooleanTrue, domain);
+    else CFPreferencesSetAppValue(path, kCFBooleanTrue, prefs_domain());
     HObj *h = h_alloc(HT_OTHER);
     h->data = (void *)path;
     h->close = release_key;
@@ -62,13 +91,13 @@ static void set_value(CPU *c, int wide) {
     CFMutableDataRef d = CFDataCreateMutable(NULL, 0);
     CFDataAppendBytes(d, (const uint8_t *)&type, 4);
     if (n) CFDataAppendBytes(d, PTR(AN(4)), n);
-    CFPreferencesSetAppValue(key, d, domain);
-    bool ok = CFPreferencesAppSynchronize(domain);
+    CFPreferencesSetAppValue(key, d, prefs_domain());
+    bool ok = CFPreferencesAppSynchronize(prefs_domain());
     CFRelease(d); CFRelease(key); RET(ok ? 0 : 5);
 }
 static void query_value(CPU *c, int wide) {
     CFStringRef key = child(A0, A1, wide, '|');
-    CFDataRef d = key ? CFPreferencesCopyAppValue(key, domain) : NULL;
+    CFDataRef d = key ? CFPreferencesCopyAppValue(key, prefs_domain()) : NULL;
     if (key) CFRelease(key);
     if (!d) { RET(2); return; }
     if (CFGetTypeID(d) != CFDataGetTypeID() || CFDataGetLength(d) < 4) {

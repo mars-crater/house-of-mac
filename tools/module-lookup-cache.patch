@@ -1,0 +1,26 @@
+--- rt.c
++++ rt.c
+@@ -83,7 +83,22 @@
+         if (rt_fast_tab && !(off & 15) && off / 16 < rt_fast_n) { gfn f = rt_fast_tab[off / 16]; if (f) return f; }
+         return find_in(gfuncs, ngfuncs, a);
+     }
++    // A translated DLL is mapped once; its function addresses never move.
++    // Cache successful resolutions only, so a miss before LoadLibrary is safe.
++    typedef struct { uint64_t address; gfn fn; } Entry;
++    static _Thread_local Entry cache[1024];
++    static _Thread_local int enabled;
++    if (!enabled) enabled = getenv("HOUSEPARTY_DISABLE_LOOKUP_CACHE") ? -1 : 1;
++    Entry *entry = &cache[((a >> 4) ^ (a >> 14) ^ a) & 1023];
++    if (enabled > 0 && entry->address == a && entry->fn) return entry->fn;
+     for (int i = 0; i < nmodules; i++)
+-        if (module_loaded[i] && a >= modules[i]->base && a < modules[i]->base + modules[i]->size) return find_in(modules[i]->funcs, modules[i]->nfuncs, a);
++        if (module_loaded[i] && a >= modules[i]->base && a < modules[i]->base + modules[i]->size) {
++            gfn fn = find_in(modules[i]->funcs, modules[i]->nfuncs, a);
++            if (enabled > 0 && fn) {
++                entry->address = a;
++                entry->fn = fn;
++            }
++            return fn;
++        }
+     return NULL;
+ }

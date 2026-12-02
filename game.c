@@ -185,6 +185,9 @@ void I_steam_api64_dll_SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck(CPU *c) {
     RET(0);
 }
 STEAM_SLOT(ISteamUserStats_RequestCurrentStats, 0, 1)
+STEAM_SLOT(ISteamUserStats_GetAchievement, 6, 3)
+STEAM_SLOT(ISteamUserStats_SetAchievement, 7, 2)
+STEAM_SLOT(ISteamUserStats_StoreStats, 10, 1)
 
 // Flat Steam ID returns the 64-bit value in RAX, unlike the guest
 // C++ vtable method which receives a hidden result pointer.

@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
     char depot[PATH_MAX], exe[PATH_MAX];
     snprintf(depot, sizeof(depot), "%s/depot", path);
     snprintf(exe, sizeof(exe), "%s/HouseParty.exe", depot);
-    char **args = calloc(argc + 9, sizeof(*args));
+    char **args = calloc(argc + 12, sizeof(*args));
     if (!args) return 1;
     args[0] = argv[0]; args[1] = exe; args[2] = depot;
     memcpy(args + 3, argv + 1, (argc - 1) * sizeof(*args));
@@ -43,6 +43,9 @@ int main(int argc, char **argv) {
         args[n++] = "-screen-fullscreen"; args[n++] = "0";
         args[n++] = "-screen-width"; args[n++] = "1920";
         args[n++] = "-screen-height"; args[n++] = "1080";
+        args[n++] = "-job-worker-count"; args[n++] = "3";
+        args[n++] = "-force-gfx-direct";
+        setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0);
     }
     // Keep an explicitly selected pixel size independent of the host window.
     for (int i = 3; i + 1 < n; ++i) {

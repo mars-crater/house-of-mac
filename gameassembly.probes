@@ -49,3 +49,6 @@
 1658fd22d checked_d22d:;
 1658fd6a6 extern int house_cloth_cancelled(uint64_t,uint64_t); if (house_cloth_cancelled(R_rcx,R_rsp)) { R_rdi=0; goto L_1658fd926; } goto checked_d6ab;
 1658fd6ab checked_d6ab:;
+# At the game's resolution preference clamp, select a valid 1080p list entry
+# for the legacy default. The original setter persists the resulting index.
+164aa60f1 extern int house_default_mode(uint64_t,int); R_rbx = (uint32_t)house_default_mode(R_rdi,(int)R_rbx);
