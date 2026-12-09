@@ -94,6 +94,8 @@ $(eval $(call MODULE_RULES,unityplayer,input/UnityPlayer.dll,gen_unityplayer,--r
 gen-unityplayer: TRANSLATE = $(PYTHON) tools/recomp_unity.py
 $(BUILD)/gen_unityplayer/code_0000.o: GEN_CFLAGS += -include tools/unity-video-neon.h
 $(BUILD)/gen_unityplayer/code_0000.o: tools/unity-video-neon.h
+$(BUILD)/gen_unityplayer/code_0149.o: GEN_CFLAGS += -include tools/unity-raster-jump.h
+$(BUILD)/gen_unityplayer/code_0149.o: tools/unity-raster-jump.h
 $(eval $(call MODULE_RULES,baselib,input/baselib.dll,gen_baselib,--rebase 162000000,))
 $(eval $(call MODULE_RULES,gameassembly,input/GameAssembly.dll,gen_gameassembly,--rebase 164000000 --probes gameassembly.probes,))
 $(eval $(call MODULE_RULES,dxgi,$(DXVK_DIR)/dxgi.dll,build/dxvk/apple/gen_dxgi,--rebase 162100000,))
