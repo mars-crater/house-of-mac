@@ -12,6 +12,18 @@ holders. This repository does not distribute the game's copyrighted files:
 no game executables, Unity assets, stories, DLC, or prebuilt game bundle.
 You need your own licensed [Steam copy of House Party](https://store.steampowered.com/app/611790/House_Party/).
 
+## License
+
+The project's original porting code, build scripts, and documentation are
+available under the [MIT License](LICENSE). You may reuse and modify them,
+including commercially, as long as you retain the copyright and license notice.
+
+Third-party components retain their own licenses and notices, including
+[Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework/blob/80ab744ff1fbd67ff40676b4f6e212c41ff88e32/LICENSE).
+The project's license grants no rights to the game, its assets or DLC, or
+code generated from its binaries. Do not redistribute those files or a built
+app containing them.
+
 ## What powers the port
 
 | Project | Role |
