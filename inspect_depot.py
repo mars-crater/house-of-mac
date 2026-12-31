@@ -15,7 +15,7 @@ print(f"{len(files)} files, {size} bytes")
 if size != 6233459705:
     sys.exit("Total differs from the manifest's uncompressed size")
 
-# Fingerprint both the paths and the contents for comparison with the source Mac.
+# Fingerprint both paths and contents for comparison with the pinned depot.
 tree = hashlib.sha256()
 for path in files:
     with path.open("rb") as stream:
@@ -23,7 +23,7 @@ for path in files:
     tree.update(path.relative_to(root).as_posix().encode() + b"\0" + digest)
 print("Tree SHA-256:", tree.hexdigest())
 if tree.hexdigest() != "ad2bc1d7cfe38952bd07cad1589dda7793c41da47684c92c2205a6a082091081":
-    sys.exit("File paths or contents differ from the inspected Miranda snapshot")
+    sys.exit("File paths or contents differ from the expected fingerprint for depot 611791")
 
 data = root / "HouseParty_Data"
 settings = UnityPy.load(str(data / "globalgamemanagers"))
