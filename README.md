@@ -6,6 +6,11 @@ an Apple M3 without Wine or Rosetta. It targets **House Party 1.5.2.14289**
 (Steam app **611790**, Unity **2022.3.62f2**). The translations and fixes are
 tied to that build; a newer Steam download is not a drop-in replacement.
 
+**Performance status:** On the Apple M3, the current setup falls short of
+the 70 FPS average target while walking at 1920×1080, even on the Potato
+preset with 50% FSR scaling. The setup is being revised to improve both
+average FPS and frame-time consistency during gameplay.
+
 **Ownership and game files.** The maintainer does not own *House Party*.
 The game and its content belong to Eek! Games and their respective rights
 holders. This repository does not distribute the game's copyrighted files:
