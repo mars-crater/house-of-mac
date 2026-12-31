@@ -12,6 +12,25 @@ holders. This repository does not distribute the game's copyrighted files:
 no game executables, Unity assets, stories, DLC, or prebuilt game bundle.
 You need your own licensed [Steam copy of House Party](https://store.steampowered.com/app/611790/House_Party/).
 
+## License
+
+The original porting code, scripts, and documentation are open source under
+the [MIT License](LICENSE). Anyone, including Eek! Games, can use, modify,
+and distribute them commercially without asking permission. MIT requires
+keeping the copyright and license notice with copies or substantial portions.
+
+**For the House Party team:** If Eek! Games wants to use the maintainer's
+original work without even that notice requirement, just
+[send a request](https://github.com/mars-crater/house-of-mac/issues/new).
+Upon request, the maintainer grants Eek! Games permission to use, copy,
+modify, sublicense, and distribute that work for any purpose. No separate
+approval, fee, credit, or publication of changes is required. The work is
+provided as is, without warranty.
+
+That additional permission covers only rights the maintainer controls.
+Third-party components retain their own licenses and notices. Neither grant
+licenses the game, its assets or DLC, or code generated from its binaries.
+
 ## What powers the port
 
 | Project | Role |
