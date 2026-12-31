@@ -1,5 +1,7 @@
 # House Party on Apple silicon
 
+![House of Mac — Play House Party on Mac, Apple silicon unofficial community port](assets/house-of-mac-banner.png)
+
 This unofficial port recompiles the Windows x64 edition of *House Party*
 into an arm64 Mac app. It has loaded Original Story saves and run gameplay on
 an Apple M3 without Wine or Rosetta. It targets **House Party 1.5.2.14289**
